@@ -1,0 +1,174 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadRenderer } = require('./helpers/load');
+
+// Les objets créés dans le contexte vm ont d'autres prototypes : on les compare après passage en JSON.
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+function setup(sbx) {
+  const r = loadRenderer();
+  if (sbx) r.run(`state.settings.sbx = ${JSON.stringify(sbx)}`, 'settings');
+  return { r, ...r.pick('SBX_DEFAULT', 'SBX_INSTALL_DONE', 'sbxConfig', 'sbxImageOf', 'sbxCreateTemplate', 'sbxSlug', 'sbxFill', 'base64', 'sbxInnerScript', 'sbxInstallCommand', 'sbxStartup', 'validateSbx', 'askSecrets') };
+}
+
+const decode = (b64) => Buffer.from(b64, 'base64').toString('utf8');
+
+test('sbxFill remplace les variables connues et laisse les autres', () => {
+  const { sbxFill } = setup();
+  assert.equal(sbxFill('sbx run --name={projet} {dossier}', { projet: 'demo', dossier: '"C:\\code"' }), 'sbx run --name=demo "C:\\code"');
+  assert.equal(sbxFill('{projet} {inconnu}', { projet: 'demo' }), 'demo {inconnu}');
+  assert.equal(sbxFill('{projet}-{projet}', { projet: 'a' }), 'a-a');
+});
+
+test('sbxFill ne touche pas à {secret:NOM}, demandé plus tard', () => {
+  const { sbxFill } = setup();
+  assert.equal(sbxFill('login {secret:TOKEN} {projet}', { projet: 'p', secret: 'x' }), 'login {secret:TOKEN} p');
+});
+
+test('askSecrets rend la commande telle quelle sans {secret:…}', async () => {
+  const { askSecrets } = setup();
+  assert.equal(await askSecrets('sbx login'), 'sbx login');
+});
+
+test('sbxSlug donne un nom de sandbox sans accents ni caractères spéciaux', () => {
+  const { sbxSlug } = setup();
+  assert.equal(sbxSlug('Mon Projet Été'), 'mon-projet-ete');
+  assert.equal(sbxSlug('--a__b..c--'), 'a-b-c');
+  assert.equal(sbxSlug('déjà-vu_2'), 'deja-vu-2');
+  assert.equal(sbxSlug(''), 'projet');
+  assert.equal(sbxSlug(undefined), 'projet');
+  assert.equal(sbxSlug('!!!'), 'projet');
+});
+
+test('sbxImageOf lit --template dans la commande de création', () => {
+  const { sbxImageOf } = setup();
+  assert.equal(sbxImageOf('sbx run --template=docker/img:1 --name={projet} claude .'), 'docker/img:1');
+  assert.equal(sbxImageOf('sbx run --name={projet} claude .'), '');
+});
+
+test('sbxCreateTemplate pose, remplace ou retire --template après « sbx run »', () => {
+  const { sbxCreateTemplate } = setup();
+  const create = 'sbx run --name={projet} --clone claude .';
+  assert.equal(sbxCreateTemplate(create, 'img:2'), 'sbx run --template=img:2 --name={projet} --clone claude .');
+  assert.equal(sbxCreateTemplate('sbx run --template=old --name={projet} claude .', 'new'), 'sbx run --template=new --name={projet} claude .');
+  assert.equal(sbxCreateTemplate('sbx run --template=old --name={projet} claude .', ''), 'sbx run --name={projet} claude .');
+});
+
+test('sbxConfig rend la configuration par défaut, sans la partager', () => {
+  const { r, sbxConfig, SBX_DEFAULT } = setup();
+  const cfg = sbxConfig();
+  assert.deepEqual(plain(cfg), plain(SBX_DEFAULT));
+  cfg.cli.open = 'autre';
+  assert.equal(r.run('SBX_DEFAULT.cli.open'), 'sbx run --name={projet}');
+});
+
+test('sbxConfig passe l\'ancienne commande « sbx run {projet} » à --name', () => {
+  const { sbxConfig } = setup({ cli: { create: 'c', open: '  sbx run {projet} ', exec: '{script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(sbxConfig().cli.open, 'sbx run --name={projet}');
+});
+
+test('sbxConfig garde une commande d\'ouverture personnalisée', () => {
+  const { sbxConfig } = setup({ cli: { create: 'c', open: 'sbx run --name={projet} --x', exec: '{script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(sbxConfig().cli.open, 'sbx run --name={projet} --x');
+});
+
+test('base64 encode en UTF-8', () => {
+  const { base64 } = setup();
+  assert.equal(decode(base64('Été « ok » ✓')), 'Été « ok » ✓');
+  assert.equal(base64(''), '');
+});
+
+test('sbxInnerScript garde l\'intérieur d\'une commande « sbx exec … bash -lc »', () => {
+  const { sbxInnerScript } = setup();
+  assert.equal(sbxInnerScript('sbx exec -it demo bash -lc \'claude plugin install x\''), 'claude plugin install x');
+  assert.equal(sbxInnerScript('sbx exec -it demo sh -c "apt-get update"'), 'apt-get update');
+  assert.equal(sbxInnerScript('sbx exec -it demo npm i -g pnpm'), 'npm i -g pnpm');
+  assert.equal(sbxInnerScript('claude update\n  sbx exec demo ls'), 'claude update\nls');
+});
+
+test('sbxInstallCommand envoie les étapes en base64 dans cli.exec', () => {
+  const { sbxInstallCommand, SBX_INSTALL_DONE } = setup();
+  const cmd = sbxInstallCommand('demo', [
+    { label: 'Mettre à jour "Claude"', script: 'claude update' },
+    { label: 'Plugin', script: 'sbx exec -it demo bash -lc \'claude plugin install x\'' },
+  ]);
+  const m = /^sbx exec -it demo bash -lc "echo (\S+) \| base64 -d > \/tmp\/younesh-install\.sh && bash \/tmp\/younesh-install\.sh"$/.exec(cmd);
+  assert.ok(m, cmd);
+  const lines = decode(m[1]).split('\n');
+  assert.deepEqual(lines.slice(0, 5), ['set -e', 'echo; echo "==> Mettre à jour Claude"', 'claude update', 'echo; echo "==> Plugin"', 'claude plugin install x']);
+  assert.ok(lines[5].includes(SBX_INSTALL_DONE));
+  assert.equal(lines.length, 6);
+});
+
+test('sbxStartup crée la sandbox à la première ouverture', () => {
+  const { sbxStartup } = setup();
+  const s = { cwd: 'C:\\code\\demo', sbx: { projet: 'demo', created: false } };
+  assert.equal(sbxStartup(s, { family: 'powershell' }, true), 'sbx run --name=demo --clone claude .');
+  assert.equal(sbxStartup(s, { family: 'powershell' }, undefined), 'sbx run --name=demo --clone claude .');
+});
+
+test('sbxStartup enlève --clone sans dépôt git', () => {
+  const { sbxStartup } = setup();
+  const s = { cwd: 'C:\\code\\demo', sbx: { projet: 'demo', created: false } };
+  assert.equal(sbxStartup(s, { family: 'powershell' }, false), 'sbx run --name=demo claude .');
+});
+
+test('sbxStartup applique l\'image choisie à la création', () => {
+  const { sbxStartup } = setup();
+  const s = (image) => ({ cwd: '/w', sbx: { projet: 'demo', created: false, image } });
+  assert.equal(sbxStartup(s('img:1'), { family: 'posix' }, true), 'sbx run --template=img:1 --name=demo --clone claude .');
+  assert.equal(sbxStartup(s(''), { family: 'posix' }, true), 'sbx run --name=demo --clone claude .');
+});
+
+test('sbxStartup remplace {dossier} par le dossier entre guillemets', () => {
+  const { sbxStartup } = setup({ cli: { create: 'sbx create {projet} {dossier}', open: 'sbx open {projet}', exec: '{script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(sbxStartup({ cwd: 'C:\\mon code', sbx: { projet: 'p', created: false } }, { family: 'cmd' }, true), 'sbx create p "C:\\mon code"');
+});
+
+test('sbxStartup reprend la conversation d\'une sandbox existante', () => {
+  const { sbxStartup } = setup();
+  const s = { cwd: '/w', sbx: { projet: 'demo', created: true } };
+  assert.equal(sbxStartup(s, { family: 'powershell' }), 'sbx run --name=demo -- --continue; if (-not $?) { sbx run --name=demo }');
+  assert.equal(sbxStartup(s, { family: 'posix' }), 'sbx run --name=demo -- --continue || sbx run --name=demo');
+});
+
+test('sbxStartup ouvre sans --continue quand aucun message n\'a été envoyé', () => {
+  const { sbxStartup } = setup();
+  assert.equal(sbxStartup({ cwd: '/w', sbx: { projet: 'demo', created: true, talked: false } }, { family: 'posix' }), 'sbx run --name=demo');
+});
+
+test('sbxStartup ouvre sans --continue si la commande a déjà « -- » ou ne lance pas Claude', () => {
+  const s = { cwd: '/w', sbx: { projet: 'demo', created: true } };
+  const withArgs = setup({ cli: { create: 'sbx run --name={projet} claude .', open: 'sbx run --name={projet} -- --x', exec: '{script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(withArgs.sbxStartup(s, { family: 'posix' }), 'sbx run --name=demo -- --x');
+  const noClaude = setup({ cli: { create: 'sbx run --name={projet} codex .', open: 'sbx run --name={projet}', exec: '{script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(noClaude.sbxStartup(s, { family: 'posix' }), 'sbx run --name=demo');
+});
+
+test('validateSbx accepte la configuration par défaut', () => {
+  const { validateSbx, SBX_DEFAULT } = setup();
+  assert.equal(validateSbx(structuredClone(SBX_DEFAULT)), null);
+  assert.equal(validateSbx({ cli: { create: '', open: '', exec: '{script}', remove: '' }, setup: [], installs: [] }), null);
+});
+
+test('validateSbx explique ce qui ne va pas', () => {
+  const { validateSbx } = setup();
+  const ok = () => ({ cli: { create: 'c', open: 'o', exec: 'x {script}', remove: 'r' }, setup: [], installs: [] });
+  assert.equal(validateSbx(null), 'Le fichier doit contenir un objet JSON.');
+  assert.equal(validateSbx('texte'), 'Le fichier doit contenir un objet JSON.');
+  assert.equal(validateSbx({}), 'Il manque la commande cli.create.');
+  assert.equal(validateSbx({ ...ok(), cli: { ...ok().cli, remove: 3 } }), 'Il manque la commande cli.remove.');
+  assert.equal(validateSbx({ ...ok(), cli: { ...ok().cli, exec: 'sbx exec' } }), 'cli.exec doit contenir {script}.');
+  assert.equal(validateSbx({ ...ok(), setup: {} }), '« setup » doit être une liste.');
+  assert.equal(validateSbx({ ...ok(), installs: undefined }), '« installs » doit être une liste.');
+  assert.equal(validateSbx({ ...ok(), setup: [{ id: 'a', label: 'A' }] }), 'Chaque élément de « setup » doit avoir id, label et cmd.');
+  assert.equal(validateSbx({ ...ok(), installs: [{ id: 'a', script: 's' }] }), 'Chaque élément de « installs » doit avoir id, label et script.');
+});
+
+test('validateSbx valide un JSON importé', () => {
+  const { validateSbx } = setup();
+  const text = '{"cli":{"create":"c","open":"o","exec":"e {script}","remove":"r"},"setup":[{"id":"v","label":"V","cmd":"sbx version"}],"installs":[{"id":"i","label":"I","script":"ls"}]}';
+  assert.equal(validateSbx(JSON.parse(text)), null);
+});
