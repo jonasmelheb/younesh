@@ -165,6 +165,8 @@ test('validateSbx explique ce qui ne va pas', () => {
   assert.equal(validateSbx({ ...ok(), installs: undefined }), '« installs » doit être une liste.');
   assert.equal(validateSbx({ ...ok(), setup: [{ id: 'a', label: 'A' }] }), 'Chaque élément de « setup » doit avoir id, label et cmd.');
   assert.equal(validateSbx({ ...ok(), installs: [{ id: 'a', script: 's' }] }), 'Chaque élément de « installs » doit avoir id, label et script.');
+  assert.equal(validateSbx({ ...ok(), setup: [null] }), 'Chaque élément de « setup » doit avoir id, label et cmd.');
+  assert.equal(validateSbx({ ...ok(), installs: ['texte'] }), 'Chaque élément de « installs » doit avoir id, label et script.');
 });
 
 test('validateSbx valide un JSON importé', () => {

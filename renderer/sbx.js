@@ -494,7 +494,7 @@ function validateSbx(cfg) {
   if (!cfg.cli.exec.includes('{script}')) return 'cli.exec doit contenir {script}.';
   for (const [list, field] of [['setup', 'cmd'], ['installs', 'script']]) {
     if (!Array.isArray(cfg[list])) return `« ${list} » doit être une liste.`;
-    for (const it of cfg[list]) if (!it.id || !it.label || typeof it[field] !== 'string') return `Chaque élément de « ${list} » doit avoir id, label et ${field}.`;
+    for (const it of cfg[list]) if (!it || typeof it !== 'object' || !it.id ||!it.label || typeof it[field] !== 'string') return `Chaque élément de « ${list} » doit avoir id, label et ${field}.`;
   }
   return null;
 }
