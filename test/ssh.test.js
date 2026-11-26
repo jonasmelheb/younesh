@@ -41,6 +41,11 @@ test('sshCommandLine donne une commande à copier, sans « -- »', () => {
   assert.equal(sshCommandLine(conn({ host: 'srv', identity: 'C:\\mes clés\\id', options: '-o "A=b c"' })), 'ssh -i "C:\\mes clés\\id" -o "A=b c" srv');
 });
 
+test('sshCommandLine met entre apostrophes un argument qui contient des guillemets', () => {
+  assert.equal(sshCommandLine(conn({ host: 'h', options: `-o 'RemoteCommand=echo "hi"'` })), `ssh -o 'RemoteCommand=echo "hi"' h`);
+  assert.equal(sshCommandLine(conn({ host: 'h', options: `-o X=l'a"b` })), `ssh -o 'X=l'\\''a"b' h`);
+});
+
 test('readSsh range « moi@serveur:port » dans les bons champs', () => {
   const read = (d) => plain(readSsh({ user: '', host: '', port: '', identity: '', jump: '', options: '', ...d }));
   assert.deepEqual(read({ host: '  moi@srv:2222 ' }), { host: 'srv', user: 'moi', port: '2222', identity: '', jump: '', options: '' });
