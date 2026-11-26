@@ -24,8 +24,14 @@ function sshArgs(c, extra = []) {
   return [...args, ...splitArgs(c.options), ...extra, '--', sshTarget(c)];
 }
 
+// Un argument qui contient " est mis entre apostrophes (PowerShell et bash le lisent tel quel), sinon entre guillemets.
+function quoteSshArg(a) {
+  if (a.includes('"')) return `'${a.replace(/'/g, "'\\''")}'`;
+  return /[\s']/.test(a) ? `"${a}"` : a;
+}
+
 function sshCommandLine(c) {
-  return ['ssh', ...sshArgs(c).filter((a) => a !== '--')].map((a) => (/[\s"']/.test(a) ? `"${a}"` : a)).join(' ');
+  return ['ssh', ...sshArgs(c).filter((a) => a !== '--')].map(quoteSshArg).join(' ');
 }
 
 function folderSelect(folderId) {
