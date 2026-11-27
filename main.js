@@ -44,7 +44,12 @@ function createWindow() {
       relaunchDisplayName: 'Younesh',
     });
   }
-  if (bounds.maximized) win.maximize();
+  win.on('maximize', fitWorkArea);
+  win.on('restore', fitWorkArea);
+  if (bounds.maximized) {
+    win.maximize();
+    fitWorkArea();
+  }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   // Les liens cliqués dans le terminal s'ouvrent dans le navigateur.
@@ -59,6 +64,20 @@ function createWindow() {
     store.window = { ...win.getNormalBounds(), maximized: win.isMaximized() };
     saveStore(store);
   });
+}
+
+// Hypothèse non vérifiée sur un PC (b-20261127-barre-taches-portable) : sans barre de titre Windows
+// (titleBarStyle hidden), la fenêtre maximisée prendrait tout l'écran et la barre des tâches mordrait sur le bas.
+// Maximisée (au démarrage, ou rouverte après réduction), on la borne à la zone de travail de son écran.
+function fitWorkArea() {
+  if (!isWin || !win || win.isDestroyed() || !win.isMaximized()) return;
+  const b = win.getBounds();
+  const wa = require('electron').screen.getDisplayMatching(b).workArea;
+  const x = Math.max(b.x, wa.x);
+  const y = Math.max(b.y, wa.y);
+  const width = Math.min(b.x + b.width, wa.x + wa.width) - x;
+  const height = Math.min(b.y + b.height, wa.y + wa.height) - y;
+  if (x !== b.x || y !== b.y || width !== b.width || height !== b.height) win.setBounds({ x, y, width, height });
 }
 
 function loadStore() {
