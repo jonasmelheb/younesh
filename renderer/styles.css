@@ -47,6 +47,7 @@ body.mac .sidebar-top { padding-left: 84px; }
 .brand { font-weight: 600; letter-spacing: .2px; color: var(--muted); }
 .sidebar-actions { display: flex; gap: 6px; padding: 4px 10px 8px; }
 .sidebar-actions button { flex: 1; white-space: nowrap; }
+#btn-new { font-size: 16px; font-weight: 600; }
 .search-row { display: flex; gap: 5px; margin: 0 10px 8px; }
 .search-row button.icon { flex: 0 0 30px; padding: 0; }
 .prompt-glyph { font-size: 13px; font-weight: 600; letter-spacing: -.5px; }

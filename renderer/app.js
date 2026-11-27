@@ -1470,7 +1470,11 @@ function openNewDialog(preset = {}) {
     claudeArgs: '',
   };
   openModal(sessionForm(s, 'Nouvelle discussion', 'Créer'), (modal) => {
-    bindSessionForm(modal, s, (data) => createSession(data));
+    bindSessionForm(modal, s, (data) => {
+      // Le bouton « + » présélectionne le dernier type créé (Terminal ou Claude Code).
+      state.settings = { ...state.settings, lastKind: data.kind };
+      createSession(data);
+    });
     modal.querySelector('[name=name]').focus();
   });
 }
@@ -1703,8 +1707,8 @@ function toggleSidebar() {
 }
 
 function bindUI() {
-  $('#btn-new').addEventListener('click', () => openNewDialog());
-  $('#btn-new-claude').addEventListener('click', () => openNewDialog({ kind: 'claude' }));
+  $('#btn-new').addEventListener('click', () => openNewDialog({ kind: settings().lastKind }));
+  $('#btn-new-sbx').addEventListener('click', () => openSbxNew());
   $('#btn-new-folder').addEventListener('click', () => createFolder());
   $('#btn-home').addEventListener('click', homeTerminal);
   $('#btn-sandbox').addEventListener('click', sbxButtonMenu);
