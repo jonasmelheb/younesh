@@ -172,6 +172,14 @@ function ensureTerminal(s) {
     scrollback: st.scrollback,
     theme: themeOf(st.theme).term,
     macOptionIsMeta: true,
+    // Liens OSC 8 (texte qui cache une adresse, comme en écrit Claude Code) : sans ce gestionnaire, xterm demande
+    // « Do you want to navigate to… » puis ouvre une fenêtre vide que main.js refuse, et rien ne s'ouvre.
+    // xterm ne passe ici que les adresses http(s) ; les autres schémas restent ignorés.
+    linkHandler: {
+      activate: (_e, url) => {
+        if (/^https?:\/\//i.test(url)) window.open(url);
+      },
+    },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
