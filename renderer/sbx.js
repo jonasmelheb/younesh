@@ -143,6 +143,7 @@ function sbxWatchGitRemote(s, rt, data) {
 // secrets : { NOM: valeur } des {secret:NOM} de text. Le shell est (re)lancé avec ces variables, et la commande
 // tapée ne contient que leur nom : la valeur n'est jamais affichée, ni gardée dans l'historique du shell.
 // fresh : relance aussi le shell sans secret, pour qu'il relise le Path (un programme vient d'être installé).
+// Un shell lancé avec des secrets est toujours relancé à neuf ensuite : après un Ctrl+C, la variable a pu y rester.
 function sbxHelper(name, cwd, folderId, text, enter, secrets, fresh) {
   let h = state.sessions.find((x) => x.helper === name);
   if (!h) {
@@ -151,7 +152,7 @@ function sbxHelper(name, cwd, folderId, text, enter, secrets, fresh) {
   }
   const rt = runtime.get(h.id);
   const hasSecrets = !!secrets && Object.keys(secrets).length > 0;
-  if (hasSecrets || fresh) {
+  if (hasSecrets || fresh || rt?.withSecrets) {
     const shell = shells.find((x) => x.id === h.shell) || shells[0];
     const wslenv = hasSecrets && shell?.id === 'wsl' ? { WSLENV: Object.keys(secrets).map((n) => `${n}/u`).join(':') } : {};
     const started = rt?.running || rt?.exited;
@@ -553,8 +554,8 @@ function sbxSecretProblem(cmd, esc) {
     : null;
 }
 
-// La commande tapée dans le shell : chaque {secret:NOM} devient la variable NOM du shell, effacée juste après
-// la commande.
+// La commande tapée dans le shell : chaque {secret:NOM} devient la variable NOM du shell, effacée après la commande,
+// même arrêtée par Ctrl+C en PowerShell (finally). Ailleurs, sbxHelper relance le shell à neuf à l'étape suivante.
 function sbxSecretCommand(cmd, shell) {
   const names = secretNames(cmd);
   if (!names.length) return cmd;
@@ -575,7 +576,7 @@ function sbxSecretCommand(cmd, shell) {
     last = s.end;
   }
   body += cmd.slice(last);
-  if (family === 'powershell') return `${body}; ${names.map((n) => `Remove-Item Env:${n}`).join('; ')}`;
+  if (family === 'powershell') return `try { ${body} } finally { Remove-Item ${names.map((n) => `Env:${n}`).join(', ')} -ErrorAction SilentlyContinue }`;
   if (family === 'cmd') return `${body} & ${names.map((n) => `set "${n}="`).join(' & ')}`;
   return `${body}; unset ${names.join(' ')}`;
 }

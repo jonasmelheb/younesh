@@ -37,7 +37,7 @@ test('sbxSecretCommand : la commande tapée nomme la variable, jamais la valeur,
   const { sbxSecretCommand } = r.pick('sbxSecretCommand');
   const cmd = 'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value {secret:GITLAB_TOKEN}';
   assert.equal(sbxSecretCommand(cmd, { family: 'powershell' }),
-    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value $env:GITLAB_TOKEN; Remove-Item Env:GITLAB_TOKEN');
+    'try { sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value $env:GITLAB_TOKEN } finally { Remove-Item Env:GITLAB_TOKEN -ErrorAction SilentlyContinue }');
   assert.equal(sbxSecretCommand(cmd, { family: 'cmd' }),
     'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value "%GITLAB_TOKEN%" & set "GITLAB_TOKEN="');
   assert.equal(sbxSecretCommand(cmd, { family: 'posix' }),
@@ -48,7 +48,7 @@ test('sbxSecretCommand : guillemets autour du secret retirés, plusieurs secrets
   const { r } = setup();
   const { sbxSecretCommand } = r.pick('sbxSecretCommand');
   assert.equal(sbxSecretCommand('login \'{secret:A}\' "{secret:B}" {secret:A}', { family: 'powershell' }),
-    'login $env:A $env:B $env:A; Remove-Item Env:A; Remove-Item Env:B');
+    'try { login $env:A $env:B $env:A } finally { Remove-Item Env:A, Env:B -ErrorAction SilentlyContinue }');
   assert.equal(sbxSecretCommand('login \'{secret:A}\' "{secret:B}"', { family: 'cmd' }), 'login "%A%" "%B%" & set "A=" & set "B="');
   assert.equal(sbxSecretCommand('login --user={secret:U}', { family: 'posix' }), 'login --user="$U"; unset U');
   assert.equal(sbxSecretCommand('sbx login', { family: 'powershell' }), 'sbx login');
@@ -208,7 +208,7 @@ test('sbxHelper avec un secret : relance le shell avec la variable, ne tape que 
   r.set('save', () => {});
   const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
   const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx login --token {secret:TOKEN}', true, { TOKEN: 'jeton-en-clair' });
-  assert.equal(h.prefill.text, 'sbx login --token $env:TOKEN; Remove-Item Env:TOKEN');
+  assert.equal(h.prefill.text, 'try { sbx login --token $env:TOKEN } finally { Remove-Item Env:TOKEN -ErrorAction SilentlyContinue }');
   assert.doesNotMatch(JSON.stringify(r.run('state', 'lire')), /jeton-en-clair/);
   assert.deepEqual(plain(secretEnvs.get('h1')), { TOKEN: 'jeton-en-clair' });
   assert.deepEqual(calls, ['activate h1', 'start h1']);
@@ -235,7 +235,7 @@ test('sbxSecretCommand : un secret au milieu d\'un texte entre guillemets reste 
   const { sbxSecretCommand } = r.pick('sbxSecretCommand');
   const cmd = 'curl --header "Authorization: Bearer {secret:T}" https://x';
   assert.equal(sbxSecretCommand(cmd, { family: 'powershell' }),
-    'curl --header "Authorization: Bearer $env:T" https://x; Remove-Item Env:T');
+    'try { curl --header "Authorization: Bearer $env:T" https://x } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
   assert.equal(sbxSecretCommand(cmd, { family: 'cmd' }), 'curl --header "Authorization: Bearer %T%" https://x & set "T="');
   assert.equal(sbxSecretCommand(cmd, { family: 'posix' }), 'curl --header "Authorization: Bearer ${T}" https://x; unset T');
 });
@@ -244,9 +244,9 @@ test('sbxSecretCommand : un caractère collé derrière le secret ne prolonge pa
   const { r } = setup();
   const { sbxSecretCommand } = r.pick('sbxSecretCommand');
   assert.equal(sbxSecretCommand('login --pass={secret:P}abc', { family: 'powershell' }),
-    'login --pass=${env:P}abc; Remove-Item Env:P');
+    'try { login --pass=${env:P}abc } finally { Remove-Item Env:P -ErrorAction SilentlyContinue }');
   assert.equal(sbxSecretCommand('login "{secret:P}:x"', { family: 'powershell' }),
-    'login "${env:P}:x"; Remove-Item Env:P');
+    'try { login "${env:P}:x" } finally { Remove-Item Env:P -ErrorAction SilentlyContinue }');
   assert.equal(sbxSecretCommand('login "{secret:P}abc"', { family: 'posix' }), 'login "${P}abc"; unset P');
   assert.equal(sbxSecretCommand('login {secret:P}abc', { family: 'posix' }), 'login "$P"abc; unset P');
 });
@@ -256,7 +256,7 @@ test('sbxSecretCommand : guillemets échappés dans un texte entre guillemets', 
   const { sbxSecretCommand } = r.pick('sbxSecretCommand');
   assert.equal(sbxSecretCommand('echo "a \\" b {secret:T}"', { family: 'posix' }), 'echo "a \\" b ${T}"; unset T');
   assert.equal(sbxSecretCommand('echo "a `" b {secret:T}"', { family: 'powershell' }),
-    'echo "a `" b $env:T"; Remove-Item Env:T');
+    'try { echo "a `" b $env:T" } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
 });
 
 test('sbxSecretCommand refuse un secret au milieu d\'un texte entre apostrophes, au lieu d\'envoyer « $env:T »', () => {
@@ -279,4 +279,36 @@ test('validateSbx refuse une étape avec un secret entre apostrophes', () => {
   assert.match(validateSbx(cfg("sbx secret set-custom --value 'Bearer {secret:T}'")), /^Étape « Jeton GitLab » : \{secret:T\} est entre apostrophes/);
   assert.equal(validateSbx(cfg('sbx secret set-custom --value "Bearer {secret:T}"')), null);
   assert.equal(validateSbx(cfg("sbx secret set-custom --value '{secret:T}'")), null);
+});
+
+test('sbxHelper relance à neuf un shell qui a reçu des secrets, même sans nouveau secret', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true, withSecrets: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx version', true, {});
+  assert.deepEqual(plain(h.prefill), { text: 'sbx version', enter: true });
+  assert.equal(secretEnvs.has('h1'), false);
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
+});
+
+test('sbxHelper réutilise un shell propre sans le relancer', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true, withSecrets: false });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper } = r.pick('sbxHelper');
+  // Tapée tout de suite dans le shell qui tourne (api.write), sans relance ni commande en attente.
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx version', true, {});
+  assert.equal(h.prefill, undefined);
+  assert.deepEqual(calls, ['activate h1']);
 });

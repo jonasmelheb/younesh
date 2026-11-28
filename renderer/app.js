@@ -582,8 +582,11 @@ async function startSession(s) {
   rt.exited = false;
   updateDot(s.id);
   // Les secrets d'une étape vont dans l'environnement du shell, une seule fois : jamais tapés ni enregistrés.
-  const env = { ...run.env, ...secretEnvs.get(s.id) };
+  // withSecrets : ce shell a reçu des secrets, sbxHelper le relancera à neuf avant de le réutiliser.
+  const secrets = secretEnvs.get(s.id);
+  const env = { ...run.env, ...secrets };
   secretEnvs.delete(s.id);
+  rt.withSecrets = !!secrets;
   try {
     // sandbox : sous Windows, main.js surveille les git bloqués tant que ce terminal tourne.
     await api.spawn({ id: s.id, ...run, env, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
