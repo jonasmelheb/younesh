@@ -45,9 +45,10 @@ button, input, select { font: inherit; color: inherit; }
 .sidebar-top { height: 38px; display: flex; align-items: center; padding: 0 14px; flex-shrink: 0; }
 body.mac .sidebar-top { padding-left: 84px; }
 .brand { font-weight: 600; letter-spacing: .2px; color: var(--muted); }
-.sidebar-actions { display: flex; gap: 6px; padding: 4px 10px 8px; }
-.sidebar-actions button { flex: 1; white-space: nowrap; }
-#btn-new { font-size: 16px; font-weight: 600; }
+.sidebar-actions { display: flex; gap: 6px; padding: 4px 10px 8px; container-type: inline-size; }
+.sidebar-actions button { flex: 1 1 0; min-width: 0; padding: 6px 4px; white-space: nowrap; overflow: hidden; }
+/* Barre latérale étroite : les trois boutons ne gardent que leur logo (le nom reste dans la bulle d'aide). */
+@container (max-width: 250px) { .sidebar-actions .lbl { display: none; } }
 .search-row { display: flex; gap: 5px; margin: 0 10px 8px; }
 .search-row button.icon { flex: 0 0 30px; padding: 0; }
 .prompt-glyph { font-size: 13px; font-weight: 600; letter-spacing: -.5px; }

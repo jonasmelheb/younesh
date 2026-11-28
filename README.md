@@ -21,14 +21,14 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 - **Sessions in a sidebar**: each terminal session has a name, a working directory and a shell. PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL are detected automatically.
 - **Colored folders**: create folders, pick a color (palette or custom), collapse them, rename them with a double-click. A session can have its own color too. A colored folder tints everything inside it with a pale shade of its color.
 - **Drag and drop**: move sessions between folders and reorder sessions and folders.
-- **Claude Code sessions**: the + button opens the "New discussion" window, where you pick Terminal or Claude Code (the last type used is preselected; Ctrl+Shift+N goes straight to Claude); Claude Code starts `claude` in the chosen directory. Each session keeps its own conversation and resumes it after Younesh is closed.
+- **Claude Code sessions**: the ✳ Claude button opens the "New discussion" window with Claude Code preselected (you can pick Terminal there; Ctrl+Shift+N goes straight to Claude); Claude Code starts `claude` in the chosen directory. Each session keeps its own conversation and resumes it after Younesh is closed.
 - **Claude is waiting**: when Claude stops working and waits for your answer, the session turns orange and the taskbar icon flashes (a Windows notification can be turned on in Settings). The terminal bell and OSC 9/777/99 notifications work too, for any program.
 - **Git branch** under each session name in the sidebar, read straight from `.git` (no git process). The folder path is in the top bar.
-- **Quick terminal**: the ›_ button opens a terminal right away in your home folder (`C:\Users\you`) with the default shell.
+- **Quick terminal**: the ›_ Terminal button, next to ✳ Claude, opens a terminal right away in your home folder (`C:\Users\you`) with the default shell.
 - **Session name from Claude**: `/rename` in Claude Code renames the session.
 - **Find in terminal** with highlighted matches, and a **quick switcher** to jump to any session or action in a few keystrokes.
 - **Fast**: GPU rendering (WebGL), configurable scrollback.
-- **sbx sandboxes**: the ⧉ Sandbox button, next to +, creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
+- **sbx sandboxes**: the ⧉ Sandbox button, next to ›_ Terminal, creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
   - `cli`: the sbx commands themselves (create, open, exec, remove);
   - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist;
   - `installs`: what can be installed inside a sandbox, chosen per project and sent as a single `exec`.
