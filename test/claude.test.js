@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { loadMain } = require('./helpers/load');
+const { loadMain, loadRenderer } = require('./helpers/load');
 
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -227,4 +227,44 @@ test('bash : --rcfile charge ~/.bashrc, ou les fichiers de connexion, puis la fo
   // Sans hook connu, claude est lancé tel quel.
   const none = spawnSync('/bin/bash', ['--rcfile', files.bashrc, '-i', '-c', 'claude -c'], { env: { ...env, YOUNESH_CLAUDE_SETTINGS: '' }, encoding: 'utf8', input: '' });
   assert.deepEqual(args(none.stdout), ['-c']);
+});
+
+// Ce que le renderer lance pour de vrai, dans un pseudo-terminal comme celui de Younesh : la commande de démarrage,
+// puis le shell relancé par exec, interactif, qui reçoit les lignes tapées.
+function launchFor(t, shell, s, found, typed) {
+  const { home, files, env } = fakeHome(t);
+  write(path.join(home, '.zshrc'), 'export RC_LU=1\n');
+  write(path.join(home, '.bashrc'), 'export RC_LU=1\n');
+  write(path.join(home, '.bash_profile'), '. "$HOME/.bashrc"\n');
+  const r = loadRenderer();
+  r.set('info', { platform: process.platform, home, claude: files });
+  const { startupCommand, shellLaunch } = r.pick('startupCommand', 'shellLaunch');
+  const launch = plain(shellLaunch(shell, startupCommand(s, shell, undefined, found), { announce: true, integrate: true }));
+  const fullEnv = { ...env, ...launch.env, ...plain(claudeEnv({}, 'discussion', shell.path, files)) };
+  const pty = require('@lydell/node-pty');
+  return new Promise((resolve, reject) => {
+    const term = pty.spawn(shell.path, launch.args, { name: 'xterm', cols: 400, rows: 40, cwd: home, env: fullEnv });
+    let out = '';
+    const timer = setTimeout(() => (term.kill(), reject(new Error(`pas de fin : ${out}`))), 10000);
+    term.onData((d) => (out += d));
+    term.onExit(() => {
+      clearTimeout(timer);
+      resolve({ files, out: out.split('\n').map((l) => l.replace(/\r/g, '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')).join('\n') });
+    });
+    setTimeout(() => term.write([...typed, 'exit'].join('\r') + '\r'), 500);
+  });
+}
+
+test('de bout en bout, zsh : Claude reprend avec le hook, et le shell relancé garde la fonction', { skip: !zshExists && 'pas de zsh' }, async (t) => {
+  const zsh = { id: 'zsh', path: '/bin/zsh', args: ['-l'], family: 'posix' };
+  const { files, out } = await launchFor(t, zsh, { kind: 'shell', claudeLive: true }, { id: ID, exists: true },
+    ['print -r -- "type:$(whence -w claude)"', 'print -r -- "rc:$RC_LU"']);
+  assert.deepEqual(lines(out), ['arg:--settings', `arg:${files.hook}`, 'arg:--resume', `arg:${ID}`, 'type:claude: function', 'rc:1']);
+});
+
+test('de bout en bout, bash : nouvelle discussion Claude avec le hook, et le shell relancé garde la fonction', { skip: !bashExists && 'pas de bash' }, async (t) => {
+  const bash = { id: 'bash', path: '/bin/bash', args: ['-l'], family: 'posix' };
+  const { files, out } = await launchFor(t, bash, { kind: 'claude', claudeId: ID, claudeArgs: '--model opus' }, { id: ID, exists: false },
+    ['echo "type:$(type -t claude)"', 'echo "rc:$RC_LU"']);
+  assert.deepEqual(lines(out), ['arg:--settings', `arg:${files.hook}`, 'arg:--session-id', `arg:${ID}`, 'arg:--model', 'arg:opus', 'type:function', 'rc:1']);
 });

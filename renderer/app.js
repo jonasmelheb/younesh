@@ -51,7 +51,10 @@ function settings() {
 
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api.saveStore(storedState()), 250);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    api.saveStore(storedState());
+  }, 250);
 }
 
 // Ce qui part sur le disque. Une commande d'aide qui attend un secret n'y va jamais : au relancement de Younesh,
@@ -83,7 +86,15 @@ async function init() {
   applyAppearance();
   darkQuery.addEventListener('change', () => settings().theme === 'auto' && applyAppearance());
   if (settings().restore) savedBuffers = await api.loadBuffers();
-  window.addEventListener('beforeunload', () => api.saveBuffers(collectBuffers()));
+  window.addEventListener('beforeunload', () => {
+    api.saveBuffers(collectBuffers());
+    // Un enregistrement encore en attente (claudeLive changé juste avant de quitter) part tout de suite.
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      api.saveStore(storedState());
+    }
+  });
   setInterval(() => api.saveBuffers(collectBuffers()), 60000);
 
   api.onData((id, data) => {
@@ -216,13 +227,8 @@ function ensureTerminal(s) {
   $('#terminals').appendChild(el);
   term.open(el);
   if (st.gpu) enableGpu(term);
-  if (savedBuffers[s.id]) {
-    if (keepsBuffer(s)) {
-      term.write(savedBuffers[s.id]);
-      term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
-    }
-    delete savedBuffers[s.id];
-  }
+  // Terminal où Claude tournait : startSession choisit, selon que Claude reprend ou non.
+  if (!s.claudeLive) restoreBuffer(s, term);
   // Un fichier ou dossier glissé dans le terminal y colle son chemin.
   el.addEventListener('dragover', (e) => e.dataTransfer.types.includes('Files') && e.preventDefault());
   el.addEventListener('drop', (e) => {
@@ -276,12 +282,27 @@ function ensureTerminal(s) {
   term.onTitleChange((title) => {
     // Claude Code tourne dans ce terminal tant que son titre commence par son symbole (« ✳ … ») ; il le vide en quittant.
     rt.inClaude = CLAUDE_TITLE.test(title.trim());
+    // Gardé pour le prochain lancement : Claude tournait-il dans ce terminal ? Figé à la fermeture de Younesh.
+    if (s.kind === 'shell' && !!s.claudeLive !== rt.inClaude) {
+      s.claudeLive = rt.inClaude;
+      save();
+    }
     applyClaudeTitle(s.id, title);
   });
   rt = { term, fit, search, serialize, el, running: false, unread: false, exited: false, busy: false, attention: false };
   runtime.set(s.id, rt);
   new ResizeObserver(() => el.classList.contains('visible') && safeFit(rt)).observe(el);
   return rt;
+}
+
+// Contenu de la session précédente, réaffiché une seule fois.
+function restoreBuffer(s, term) {
+  if (!savedBuffers[s.id]) return;
+  if (keepsBuffer(s)) {
+    term.write(savedBuffers[s.id]);
+    term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
+  }
+  delete savedBuffers[s.id];
 }
 
 // Rendu par la carte graphique ; si le contexte WebGL est perdu, xterm repasse au rendu normal.
@@ -298,16 +319,8 @@ function followsCwd(s) {
   return s.kind === 'shell' && !s.helper && !s.command?.trim();
 }
 
-// À chaque invite, le shell annonce son dossier (OSC 9;9), ce que PowerShell, cmd et Git Bash ne font pas seuls.
-// Hors de Windows, zsh ne peut pas être configuré de l'extérieur : le dossier est lu sur son processus.
+// PowerShell annonce son dossier à chaque invite (voir shellLaunch).
 const PS_ANNOUNCE_CWD = "$global:__younesh_prompt=$function:prompt;function global:prompt{try{if($PWD.Provider.Name -eq 'FileSystem'){[Console]::Write('{0}]9;9;{1}{0}\\' -f [char]27,$PWD.ProviderPath)}}catch{};& $global:__younesh_prompt}";
-
-function announceCwd(shell) {
-  if (shell.family === 'powershell') return { args: [...shell.args, '-NoExit', '-Command', PS_ANNOUNCE_CWD] };
-  if (shell.family === 'cmd') return { args: shell.args, env: { PROMPT: '$e]9;9;$P$e\\$P$G' } };
-  if (shell.id === 'gitbash') return { args: shell.args, env: { PROMPT_COMMAND: "printf '\\033]9;9;%s\\033\\\\' \"$(pwd -W)\"" } };
-  return { args: shell.args };
-}
 
 async function pollCwds() {
   for (const s of state.sessions) {
@@ -550,10 +563,30 @@ function quotePosix(str) {
   return `'${str.replace(/'/g, `'\\''`)}'`;
 }
 
+// Chemin entre guillemets, selon le shell : il peut contenir espace, apostrophe ou accent (C:\Users\Prénom Nom).
+function quoteFor(shell, p) {
+  if (shell.family === 'powershell') return `'${p.replace(/'/g, "''")}'`;
+  if (shell.family === 'cmd') return `"${p}"`;
+  return quotePosix(p);
+}
+
+// Ce que Younesh lance pour Claude, avec son hook quand la discussion le reçoit.
+function claudeCall(shell, rest) {
+  return info.claude ? `claude --settings ${quoteFor(shell, info.claude.hook)} ${rest}` : `claude ${rest}`;
+}
+
 // Commande lancée à l'ouverture de la discussion, ou null pour un shell nu.
-function startupCommand(s, shell, hasGit) {
+// found : la conversation de la discussion, { id, exists }, pour celles qui reçoivent le hook (claudeFind).
+function startupCommand(s, shell, hasGit, found) {
   if (s.kind === 'claude') {
     const extra = s.claudeArgs ? ' ' + s.claudeArgs : '';
+    // Reprise seulement si Claude a le transcript de la conversation : sinon, « No conversation found ».
+    if (found?.id) {
+      const fresh = claudeCall(shell, `--session-id ${found.id}${extra}`);
+      if (!found.exists) return fresh;
+      const resume = claudeCall(shell, `--resume ${found.id}${extra}`);
+      return shell.family === 'powershell' ? `${resume}; if (-not $?) { ${fresh} }` : `${resume} || ${fresh}`;
+    }
     if (!s.claudeStarted) return `claude --session-id ${s.claudeId}${extra}`;
     const resume = `claude --resume ${s.claudeId}${extra}`;
     const fresh = `claude --session-id ${s.claudeId}${extra}`;
@@ -564,15 +597,65 @@ function startupCommand(s, shell, hasGit) {
     const tpl = settings().sandboxCommand?.trim();
     return tpl ? tpl.replaceAll('{dossier}', `"${s.cwd}"`) : null;
   }
-  return s.command?.trim() || null;
+  // Terminal où Claude tournait à la fermeture de Younesh : Claude reprend, après la commande de la discussion.
+  const parts = [s.command?.trim(), resumesClaude(s, found) && claudeCall(shell, `--resume ${found.id}`)].filter(Boolean);
+  return parts.join(shell.family === 'cmd' ? ' & ' : '; ') || null;
 }
 
-function shellArgs(shell, cmd) {
-  if (!cmd) return shell.args;
-  if (shell.family === 'powershell') return [...shell.args, '-NoExit', '-Command', cmd];
-  if (shell.family === 'cmd') return ['/K', cmd];
-  if (shell.id === 'wsl') return ['-e', 'bash', '-lic', `${cmd}; exec bash -li`];
-  return [...shell.args, '-i', '-c', `${cmd}; exec ${quotePosix(shell.path)} ${shell.args.join(' ')}`];
+function resumesClaude(s, found) {
+  return s.kind === 'shell' && !!s.claudeLive && !!found?.id && !!found.exists;
+}
+
+// Discussion locale qui reçoit le hook de Claude. Ni SSH, ni sandbox (sbx reprend avec --continue),
+// ni WSL : leur claude est celui d'une autre machine. Ni les discussions d'aide de Younesh.
+function hooked(s, shell) {
+  return !!info.claude && (s.kind === 'claude' || s.kind === 'shell') && !s.ssh && !s.helper && !!shell && shell.id !== 'wsl';
+}
+
+// PowerShell : fonction claude définie après le profil de l'utilisateur, qui ajoute le hook de Younesh.
+// Programme d'abord (claude.exe, claude.cmd de npm), puis claude.ps1, que la stratégie d'exécution peut bloquer.
+// Aucun guillemet double : node-pty les échapperait en \".
+const PS_CLAUDE = "function global:claude { $c = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) + @(Get-Command claude -CommandType ExternalScript -ErrorAction SilentlyContinue) | Select-Object -First 1; if (-not $c) { Write-Error 'claude introuvable'; return }; if ($args -contains '--settings' -or $args -like '--settings=*' -or -not $env:YOUNESH_CLAUDE_SETTINGS) { & $c.Source @args } else { & $c.Source --settings $env:YOUNESH_CLAUDE_SETTINGS @args } }";
+// cmd : une macro doskey, qui ne s'applique qu'à ce qui est tapé en début de ligne. Pas de .cmd relais :
+// Ctrl+C y ferait demander « Terminer le programme de commandes (O/N) ? ».
+const CMD_CLAUDE = 'doskey claude=claude --settings "%YOUNESH_CLAUDE_SETTINGS%" $*';
+
+const shellName = (shell) => basename(shell.path).replace(/\.exe$/i, '').toLowerCase();
+
+// Arguments et environnement du shell : intégration de Claude, annonce du dossier, puis commande de démarrage,
+// après laquelle le shell reste ouvert.
+// announce : à chaque invite, le shell annonce son dossier (OSC 9;9), ce que PowerShell, cmd et Git Bash ne font pas seuls.
+// Hors de Windows, zsh ne peut pas être configuré de l'extérieur : le dossier est lu sur son processus.
+// integrate : un claude tapé à la main reçoit le hook. zsh passe par ZDOTDIR, posé par main.js ; fish et WSL, rien.
+function shellLaunch(shell, cmd, { announce = false, integrate = false } = {}) {
+  const env = {};
+  if (shell.family === 'powershell') {
+    const parts = [integrate && PS_CLAUDE, announce && PS_ANNOUNCE_CWD, cmd].filter(Boolean);
+    return { args: parts.length ? [...shell.args, '-NoExit', '-Command', parts.join('; ')] : shell.args, env };
+  }
+  if (shell.family === 'cmd') {
+    if (announce) env.PROMPT = '$e]9;9;$P$e\\$P$G';
+    // Ligne de commande déjà prête : node-pty la passe telle quelle, sans échapper les guillemets.
+    // /S : cmd retire seulement le premier et le dernier guillemet.
+    const parts = [integrate && CMD_CLAUDE, cmd].filter(Boolean);
+    return { args: parts.length ? `/S /K "${parts.join(' & ')}"` : shell.args, env };
+  }
+  if (shell.id === 'wsl') return { args: cmd ? ['-e', 'bash', '-lic', `${cmd}; exec bash -li`] : shell.args, env };
+  if (announce && shell.id === 'gitbash') env.PROMPT_COMMAND = "printf '\\033]9;9;%s\\033\\\\' \"$(pwd -W)\"";
+  let args = shell.args;
+  let relaunch = '';
+  if (integrate && shellName(shell) === 'bash') {
+    // bash ne lit pas --rcfile en shell de connexion : le bashrc de Younesh charge alors lui-même les fichiers de connexion.
+    const login = args.some((a) => a === '--login' || a === '-l');
+    const rcfile = info.platform === 'win32' ? info.claude.bashrc.replace(/\\/g, '/') : info.claude.bashrc;
+    args = ['--rcfile', rcfile, ...args.filter((a) => a !== '--login' && a !== '-l')];
+    if (login) env.YOUNESH_BASH_LOGIN = '1';
+  }
+  // zsh remet le ZDOTDIR de l'utilisateur en fin de démarrage : le shell relancé doit repasser par celui de Younesh.
+  if (integrate && shellName(shell) === 'zsh') relaunch = `export ZDOTDIR=${quotePosix(info.claude.zdotdir)}; `;
+  if (!cmd) return { args, env };
+  const word = (a) => (/^[\w.,:=+\/-]+$/.test(a) ? a : quotePosix(a));
+  return { args: [...args, '-i', '-c', `${cmd}; ${relaunch}exec ${quotePosix(shell.path)} ${args.map(word).join(' ')}`], env };
 }
 
 async function startSession(s) {
@@ -584,10 +667,19 @@ async function startSession(s) {
     return;
   }
   const hasGit = s.sbx && !s.sbx.created ? await api.hasGit(s.cwd) : undefined;
+  const integrate = hooked(s, shell);
+  // Conversation à reprendre : le dernier id noté par le hook, sinon celui que Younesh a donné à la discussion.
+  const found = integrate && (s.kind === 'claude' || s.claudeLive) ? await api.claudeFind(s.id, s.kind === 'claude' ? s.claudeId : null).catch(() => null) : null;
+  if (s.kind === 'claude' && found?.id && found.id !== s.claudeId) {
+    s.claudeId = found.id;
+    save();
+  }
+  // Claude qui reprend redessine sa conversation : l'ancien contenu du terminal ferait doublon.
+  if (resumesClaude(s, found)) delete savedBuffers[s.id];
+  else restoreBuffer(s, rt.term);
   // Une connexion SSH lance ssh sans shell autour : quand elle se ferme, la barre propose de se reconnecter.
   const run = s.kind === 'ssh' ? { program: 'ssh', args: sshArgs(s.ssh), cwd: info.home }
-    : followsCwd(s) ? { shellPath: shell.path, cwd: s.cwd, ...announceCwd(shell) }
-    : { shellPath: shell.path, args: shellArgs(shell, startupCommand(s, shell, hasGit)), cwd: s.cwd };
+    : { shellPath: shell.path, cwd: s.cwd, ...shellLaunch(shell, startupCommand(s, shell, hasGit, found), { announce: followsCwd(s), integrate }) };
   safeFit(rt);
   rt.running = true;
   rt.exited = false;
@@ -600,7 +692,8 @@ async function startSession(s) {
   rt.withSecrets = !!secrets;
   try {
     // sandbox : sous Windows, main.js surveille les git bloqués tant que ce terminal tourne.
-    await api.spawn({ id: s.id, ...run, env, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
+    // claude : main.js pose les variables du hook (fichier d'id, réglages) et, pour zsh, ZDOTDIR.
+    await api.spawn({ id: s.id, ...run, env, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox', claude: integrate });
     if (s.kind === 'sandbox' && s.sbx) sbxShowLoading(rt, s.sbx.created ? 'Démarrage de la sandbox' : 'Création de la sandbox');
     if (s.kind === 'claude' && !s.claudeStarted) {
       s.claudeStarted = true;
@@ -814,6 +907,8 @@ function closeSession(id, force) {
   if (canReopen) {
     rememberClosed(s, rt);
     toast(`« ${s.name} » est fermée.`, 8000, { label: 'Rouvrir', run: reopenClosed });
+  } else {
+    api.claudeForget(id);
   }
   if (rt) {
     rt.term.dispose();
@@ -852,7 +947,11 @@ function keepsBuffer(s) {
 function rememberClosed(s, rt) {
   if (rt && settings().restore && keepsBuffer(s)) savedBuffers[s.id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
   state.closed.push(s);
-  for (const old of state.closed.splice(0, Math.max(0, state.closed.length - CLOSED_MAX))) delete savedBuffers[old.id];
+  // Les plus anciennes ne peuvent plus être rouvertes : elles sont supprimées pour de bon.
+  for (const old of state.closed.splice(0, Math.max(0, state.closed.length - CLOSED_MAX))) {
+    delete savedBuffers[old.id];
+    api.claudeForget(old.id);
+  }
 }
 
 // Rouvre le dernier onglet fermé : son dossier, sa conversation Claude ou sa sandbox.
