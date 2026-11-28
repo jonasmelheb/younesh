@@ -46,7 +46,7 @@ test('startupCommand : nouvelle discussion Claude, puis reprise', () => {
   const s = { kind: 'claude', claudeId: 'abc', claudeArgs: '--model opus' };
   assert.equal(startupCommand(s, pwsh), 'claude --session-id abc --model opus');
   s.claudeStarted = true;
-  assert.equal(startupCommand(s, pwsh), 'claude --resume abc --model opus; if (-not $?) { claude --session-id abc --model opus }');
+  assert.equal(startupCommand(s, pwsh), 'claude --resume abc --model opus; if ($LASTEXITCODE) { claude --session-id abc --model opus }');
   assert.equal(startupCommand(s, gitbash), 'claude --resume abc --model opus || claude --session-id abc --model opus');
   assert.equal(startupCommand({ kind: 'claude', claudeId: 'x' }, cmd), 'claude --session-id x');
 });
@@ -271,7 +271,7 @@ test('startupCommand : discussion Claude avec le hook, reprise seulement si le t
   // Pas de transcript : plus de --resume voué à l'échec, même si Claude a déjà été lancé.
   assert.equal(startupCommand(s, pwsh, undefined, { id: ID, exists: false }), `claude --settings ${hookPs} --session-id ${ID} --model opus`);
   assert.equal(startupCommand(s, pwsh, undefined, { id: ID, exists: true }),
-    `claude --settings ${hookPs} --resume ${ID} --model opus; if (-not $?) { claude --settings ${hookPs} --session-id ${ID} --model opus }`);
+    `claude --settings ${hookPs} --resume ${ID} --model opus; if ($LASTEXITCODE) { claude --settings ${hookPs} --session-id ${ID} --model opus }`);
   const hookCmd = `"${winClaude.hook}"`;
   assert.equal(startupCommand(s, cmd, undefined, { id: ID, exists: true }), `claude --settings ${hookCmd} --resume ${ID} --model opus || claude --settings ${hookCmd} --session-id ${ID} --model opus`);
   const hookSh = "'C:\\Users\\Prénom D'\\''Été\\AppData\\Roaming\\Younesh\\claude-hook.json'";

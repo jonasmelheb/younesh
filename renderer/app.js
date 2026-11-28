@@ -581,16 +581,17 @@ function startupCommand(s, shell, hasGit, found) {
   if (s.kind === 'claude') {
     const extra = s.claudeArgs ? ' ' + s.claudeArgs : '';
     // Reprise seulement si Claude a le transcript de la conversation : sinon, « No conversation found ».
+    // PowerShell : claude y est une fonction, après laquelle $? reste vrai ; $LASTEXITCODE garde le code de claude.
     if (found?.id) {
       const fresh = claudeCall(shell, `--session-id ${found.id}${extra}`);
       if (!found.exists) return fresh;
       const resume = claudeCall(shell, `--resume ${found.id}${extra}`);
-      return shell.family === 'powershell' ? `${resume}; if (-not $?) { ${fresh} }` : `${resume} || ${fresh}`;
+      return shell.family === 'powershell' ? `${resume}; if ($LASTEXITCODE) { ${fresh} }` : `${resume} || ${fresh}`;
     }
     if (!s.claudeStarted) return `claude --session-id ${s.claudeId}${extra}`;
     const resume = `claude --resume ${s.claudeId}${extra}`;
     const fresh = `claude --session-id ${s.claudeId}${extra}`;
-    return shell.family === 'powershell' ? `${resume}; if (-not $?) { ${fresh} }` : `${resume} || ${fresh}`;
+    return shell.family === 'powershell' ? `${resume}; if ($LASTEXITCODE) { ${fresh} }` : `${resume} || ${fresh}`;
   }
   if (s.kind === 'sandbox' && s.sbx) return sbxStartup(s, shell, hasGit);
   if (s.kind === 'sandbox') {
