@@ -30,7 +30,7 @@ Un terminal pour Windows où chaque discussion est rangée à gauche, dans des d
 - **Rapide** : rendu par la carte graphique (WebGL), historique réglable.
 - **Sandbox sbx** : le bouton ⧉ crée une sandbox pour un projet en quelques clics : tu choisis le dossier, tu coches ce qu'il faut installer dedans (plugins, paquets système…), c'est prêt. La configuration est en trois couches, pour qu'une nouvelle version de sbx ne touche que les commandes sbx :
   - `cli` : les commandes sbx elles-mêmes (créer, ouvrir, exécuter, supprimer) ;
-  - `setup` : la préparation du poste, une fois par PC (connexion, règles réseau, secrets), sous forme de liste à cocher ;
+  - `setup` : la préparation du poste, une fois par PC (connexion, règles réseau, secrets), sous forme de liste à cocher. Sous Windows, elle commence par les trois étapes sans lesquelles sbx ne marche pas (plateforme d'hyperviseur, winget, sbx), chacune ouverte dans un PowerShell administrateur après la confirmation de Windows ;
   - `installs` : ce qu'on peut installer dans une sandbox, choisi projet par projet et envoyé en un seul `exec`.
 
   Le bouton ⧉ sert aussi à **ouvrir une sandbox existante** : Younesh liste celles du PC (`sbx ls`), même créées dans un autre terminal, et la rouvre dans une discussion.

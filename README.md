@@ -30,7 +30,7 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 - **Fast**: GPU rendering (WebGL), configurable scrollback.
 - **sbx sandboxes**: the ⧉ button creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
   - `cli`: the sbx commands themselves (create, open, exec, remove);
-  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist;
+  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist. On Windows it starts with the three steps sbx cannot work without (Windows Hypervisor Platform, winget, sbx), each opened in an administrator PowerShell after Windows asks for confirmation;
   - `installs`: what can be installed inside a sandbox, chosen per project and sent as a single `exec`.
 
   The ⧉ button also **opens an existing sandbox**: Younesh lists the ones on the PC (`sbx ls`), even those created in another terminal, and reopens it in a discussion.

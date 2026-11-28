@@ -212,3 +212,19 @@ test('sbxHelper avec un secret : relance le shell avec la variable, ne tape que 
   assert.deepEqual(plain(secretEnvs.get('h1')), { TOKEN: 'jeton-en-clair' });
   assert.deepEqual(calls, ['activate h1', 'start h1']);
 });
+
+test('sbxHelper avec fresh : relance le shell pour relire le Path, sans secret à poser', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'wsl', family: 'posix' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'wsl' }];
+    runtime.set('h1', { running: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', '/home/moi', null, 'sbx version', true, {}, true);
+  assert.equal(h.prefill.text, 'sbx version');
+  assert.equal(secretEnvs.has('h1'), false);
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
+});

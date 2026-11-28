@@ -274,7 +274,7 @@ ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols,
 ipcMain.handle('sbx:list', async () => {
   const env = await freshEnv();
   return new Promise((resolve) => execFile('sbx', ['ls', '--json'], { windowsHide: true, timeout: 30000, env }, (err, stdout, stderr) => {
-    if (err) return resolve({ error: err.code === 'ENOENT' ? 'sbx est introuvable sur ce PC.' : (stderr || err.message).trim() });
+    if (err) return resolve({ error: err.code === 'ENOENT' ? 'sbx est introuvable sur ce PC : installe-le avec « Préparer le poste ».' : (stderr || err.message).trim() });
     try {
       const data = JSON.parse(stdout);
       const text = (v) => (typeof v === 'string' ? v : '');
@@ -290,6 +290,34 @@ ipcMain.handle('sbx:list', async () => {
     }
   }));
 });
+
+// Ce qu'il faut sur un PC Windows avant sbx, d'après la doc de Docker. Chaque étape demande les droits
+// d'administrateur : elle s'ouvre dans un PowerShell à part, après la confirmation de Windows (UAC).
+// La fenêtre ne peut lancer que ces commandes-ci, par leur id.
+const SBX_PREREQS = [
+  { id: 'windows-hyperv', label: "Activer la plateforme d'hyperviseur Windows, puis redémarrer le PC", cmd: 'Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All' },
+  { id: 'windows-winget', label: 'Installer winget (inutile si « winget --version » répond déjà)', cmd: 'Install-PackageProvider -Name NuGet -Force; Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery; Repair-WinGetPackageManager -AllUsers' },
+  { id: 'windows-sbx', label: 'Installer sbx', cmd: 'winget install -h Docker.sbx' },
+];
+
+// Arguments du PowerShell caché qui ouvre l'autre, administrateur, laissé ouvert pour qu'on lise le résultat.
+// La commande passe encodée (-EncodedCommand) : ni guillemets ni « $ » à échapper.
+function adminArgs(ps, cmd) {
+  const encoded = Buffer.from(cmd, 'utf16le').toString('base64');
+  return ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${ps}' -Verb RunAs -ArgumentList '-NoExit','-NoProfile','-EncodedCommand','${encoded}'`];
+}
+
+ipcMain.handle('sbx:prereqs', () => (isWin ? SBX_PREREQS : []));
+ipcMain.handle('sbx:admin', (_e, id) => new Promise((resolve) => {
+  const step = SBX_PREREQS.find((x) => x.id === id);
+  if (!isWin || !step) return resolve({ error: 'Étape inconnue.' });
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  execFile(ps, adminArgs(ps, step.cmd), { windowsHide: true, timeout: 120000 }, (err, _out, stderr) => {
+    if (!err) return resolve({});
+    const why = (stderr || err.message).trim();
+    resolve({ error: /annul|cancel/i.test(why) ? "Annulé : Windows n'a pas donné les droits d'administrateur." : why });
+  });
+}));
 
 // Tunnels SSH : un « ssh -N » par tunnel, dans un pseudo-terminal caché pour qu'il puisse demander un mot de passe
 // ou faire confirmer un nouveau serveur. La fenêtre affiche ces questions et renvoie la réponse.
