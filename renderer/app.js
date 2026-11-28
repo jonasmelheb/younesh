@@ -51,7 +51,18 @@ function settings() {
 
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api.saveStore(state), 250);
+  saveTimer = setTimeout(() => api.saveStore(storedState()), 250);
+}
+
+// Ce qui part sur le disque. Une commande d'aide qui attend un secret n'y va jamais : au relancement de Younesh,
+// elle serait retapée sans la variable qui porte le secret.
+function storedState() {
+  const sessions = state.sessions.map((s) => {
+    if (!s.prefill?.secret) return s;
+    const { prefill, ...rest } = s;
+    return rest;
+  });
+  return { ...state, sessions };
 }
 
 // ---------- Démarrage ----------
@@ -600,11 +611,12 @@ async function startSession(s) {
       save();
     }
     // Commande tapée pour l'utilisateur (sans Entrée quand il doit d'abord attendre quelque chose).
+    // Une commande qui attend un secret n'est tapée que si ce lancement a reçu les variables.
     if (s.prefill) {
-      const { text, enter } = s.prefill;
+      const { text, enter, secret } = s.prefill;
       delete s.prefill;
       save();
-      setTimeout(() => api.write(s.id, text + (enter ? '\r' : '')), 1500);
+      if (!secret || secrets) setTimeout(() => api.write(s.id, text + (enter ? '\r' : '')), 1500);
     }
   } catch (err) {
     rt.running = false;

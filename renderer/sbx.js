@@ -156,7 +156,8 @@ function sbxHelper(name, cwd, folderId, text, enter, secrets, fresh) {
     const shell = shells.find((x) => x.id === h.shell) || shells[0];
     const wslenv = hasSecrets && shell?.id === 'wsl' ? { WSLENV: Object.keys(secrets).map((n) => `${n}/u`).join(':') } : {};
     const started = rt?.running || rt?.exited;
-    h.prefill = { text: sbxSecretCommand(text, shell), enter };
+    // secret : la commande n'a de sens qu'avec ces variables, elle n'est donc jamais enregistrée (voir storedState).
+    h.prefill = { text: sbxSecretCommand(text, shell), enter, ...(hasSecrets && { secret: true }) };
     if (hasSecrets) secretEnvs.set(h.id, { ...secrets, ...wslenv });
     activate(h.id);
     if (started) startSession(h);

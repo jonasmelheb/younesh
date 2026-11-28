@@ -209,6 +209,7 @@ test('sbxHelper avec un secret : relance le shell avec la variable, ne tape que 
   const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
   const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx login --token {secret:TOKEN}', true, { TOKEN: 'jeton-en-clair' });
   assert.equal(h.prefill.text, 'try { sbx login --token $env:TOKEN } finally { Remove-Item Env:TOKEN -ErrorAction SilentlyContinue }');
+  assert.equal(h.prefill.secret, true);
   assert.doesNotMatch(JSON.stringify(r.run('state', 'lire')), /jeton-en-clair/);
   assert.deepEqual(plain(secretEnvs.get('h1')), { TOKEN: 'jeton-en-clair' });
   assert.deepEqual(calls, ['activate h1', 'start h1']);

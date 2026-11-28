@@ -182,3 +182,55 @@ test('collectBuffers n\'enregistre pas une discussion d\'aide et oublie ce qu\'u
   runtime.set('aide', rt('sbx secret … --value jeton-en-clair'));
   assert.deepEqual(plain(collectBuffers()), { shell: 'ls' });
 });
+
+test('storedState n\'enregistre jamais une commande d\'aide qui attend un secret', () => {
+  const box = loadRenderer();
+  box.run(`state.sessions = [
+    { id: 'aide', kind: 'shell', helper: 'Préparation du poste (sbx)', prefill: { text: 'sbx login --token $env:T', enter: true, secret: true } },
+    { id: 'install', kind: 'shell', helper: 'Installation · demo', prefill: { text: 'sbx exec …', enter: false } }]`, 'etat');
+  const { storedState, state } = box.pick('storedState', 'state');
+  const stored = plain(storedState());
+  assert.equal(stored.sessions[0].prefill, undefined);
+  assert.equal(stored.sessions[0].helper, 'Préparation du poste (sbx)');
+  assert.deepEqual(stored.sessions[1].prefill, { text: 'sbx exec …', enter: false });
+  // L'état en mémoire garde la commande : startSession doit encore la taper.
+  assert.equal(state.sessions[0].prefill.secret, true);
+});
+
+// startSession avec un faux terminal et un faux pty : rend les commandes tapées et l'environnement donné au shell.
+async function launch(prefill, secrets) {
+  const writes = [];
+  const spawns = [];
+  const box = loadRenderer({ spawn: async (opts) => (spawns.push(opts), { pid: 1 }), write: (id, text) => writes.push(text) });
+  box.run(`shells = [{ id: 'powershell', path: 'pwsh.exe', args: [], family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell', cwd: 'C:\\\\Users\\\\moi' }]`, 'etat');
+  const rt = { el: { querySelector: () => null }, term: { cols: 80, rows: 24 } };
+  box.set('ensureTerminal', () => rt);
+  for (const name of ['safeFit', 'updateDot', 'save']) box.set(name, () => {});
+  box.set('setTimeout', (fn) => fn());
+  const { startSession, sessionById, secretEnvs } = box.pick('startSession', 'sessionById', 'secretEnvs');
+  const s = sessionById('h1');
+  s.prefill = prefill;
+  if (secrets) secretEnvs.set('h1', secrets);
+  await startSession(s);
+  return { writes, spawns, rt, s };
+}
+
+test('startSession ne tape pas une commande à secret si ce lancement n\'a pas reçu la variable', async () => {
+  const { writes, rt, s } = await launch({ text: 'sbx login --token $env:T', enter: true, secret: true });
+  assert.deepEqual(writes, []);
+  assert.equal(s.prefill, undefined);
+  assert.equal(rt.withSecrets, false);
+});
+
+test('startSession tape la commande à secret quand la variable est là, et marque le shell', async () => {
+  const { writes, spawns, rt } = await launch({ text: 'sbx login --token $env:T', enter: true, secret: true }, { T: 'jeton' });
+  assert.deepEqual(writes, ['sbx login --token $env:T\r']);
+  assert.equal(spawns[0].env.T, 'jeton');
+  assert.equal(rt.withSecrets, true);
+});
+
+test('startSession tape toujours une commande d\'aide sans secret', async () => {
+  const { writes } = await launch({ text: 'sbx version', enter: false });
+  assert.deepEqual(writes, ['sbx version']);
+});
