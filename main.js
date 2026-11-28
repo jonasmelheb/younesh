@@ -213,13 +213,14 @@ function gitBranch(dir) {
 // son entrée un JSON avec le session_id du moment. Le hook de Younesh l'écrit dans le fichier $YOUNESH_ID_FILE,
 // un par discussion. Il passe par --settings, pour ce lancement seulement, sans toucher aux réglages de l'utilisateur.
 // Ce que SessionStart écrit est ajouté au contexte de Claude : le hook n'écrit rien, ni sortie ni erreur.
+// PowerShell : sans $ProgressPreference, le premier chargement de module (ConvertFrom-Json) peut écrire « #< CLIXML » sur stderr.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Id d'une discussion de Younesh : il sert de nom de fichier.
 const SESSION_ID = /^[\w-]{1,64}$/;
 
 const HOOK_SH = '{ in=$(cat); id=$(printf \'%s\' "$in" | sed -n \'s/.*"session_id" *: *"\\([0-9a-fA-F-]*\\)".*/\\1/p\' | head -n 1); '
   + 'if [ ${#id} -eq 36 ] && [ -n "$YOUNESH_ID_FILE" ]; then printf \'%s\' "$id" > "$YOUNESH_ID_FILE"; fi; } >/dev/null 2>&1; exit 0';
-const HOOK_PS = "try{$j=[Console]::In.ReadToEnd()|ConvertFrom-Json; if($env:YOUNESH_ID_FILE -and $j.session_id -match '^[0-9a-fA-F-]{36}$'){[IO.File]::WriteAllText($env:YOUNESH_ID_FILE,$j.session_id)}}catch{}; exit 0";
+const HOOK_PS = "$ProgressPreference='SilentlyContinue'; try{$j=[Console]::In.ReadToEnd()|ConvertFrom-Json; if($env:YOUNESH_ID_FILE -and $j.session_id -match '^[0-9a-fA-F-]{36}$'){[IO.File]::WriteAllText($env:YOUNESH_ID_FILE,$j.session_id)}}catch{}; exit 0";
 
 // Réglages passés à claude --settings. Le hook est lancé sans shell autour (command et args).
 function claudeHook(platform, powershell = 'powershell.exe') {

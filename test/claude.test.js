@@ -42,7 +42,7 @@ test('claudeHook : powershell sous Windows, /bin/sh ailleurs, sans shell autour'
   assert.match(hook.args[3], /\$env:YOUNESH_ID_FILE/);
   assert.match(hook.args[3], /\^\[0-9a-fA-F-\]\{36\}\$/);
   // Une erreur (JSON illisible, dossier absent) ne doit rien afficher.
-  assert.match(hook.args[3], /^try\{.*\}catch\{\}; exit 0$/);
+  assert.match(hook.args[3], /^\$ProgressPreference='SilentlyContinue'; try\{.*\}catch\{\}; exit 0$/);
   assert.equal(plain(claudeHook('win32')).hooks.SessionStart[0].hooks[0].command, 'powershell.exe');
   for (const platform of ['darwin', 'linux']) {
     const [sh] = plain(claudeHook(platform)).hooks.SessionStart[0].hooks;
