@@ -327,7 +327,7 @@ function followsCwd(s) {
 }
 
 // PowerShell annonce son dossier à chaque invite (voir shellLaunch).
-const PS_ANNOUNCE_CWD = "$global:__younesh_prompt=$function:prompt;function global:prompt{try{if($PWD.Provider.Name -eq 'FileSystem'){[Console]::Write('{0}]9;9;{1}{0}\\' -f [char]27,$PWD.ProviderPath)}}catch{};& $global:__younesh_prompt}";
+const PS_ANNOUNCE_CWD = "$global:__younesh_prompt=$function:prompt;function global:prompt{try{if($PWD.Provider.Name -eq 'FileSystem'){[Console]::Write(('{0}]9;9;{1}{0}\\' -f [char]27,$PWD.ProviderPath))}}catch{};& $global:__younesh_prompt}";
 
 async function pollCwds() {
   for (const s of state.sessions) {

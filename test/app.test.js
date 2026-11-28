@@ -76,6 +76,8 @@ test('announceCwd fait annoncer le dossier courant par le shell', () => {
   const ps = plain(announceCwd(pwsh));
   assert.deepEqual(ps.args.slice(0, 3), ['-NoLogo', '-NoExit', '-Command']);
   assert.match(ps.args[3], /9;9;/);
+  // Entre les parenthèses de Write, la virgule sépare ses arguments : -f doit être dans ses propres parenthèses.
+  assert.ok(ps.args[3].includes("[Console]::Write(('{0}]9;9;{1}{0}\\' -f [char]27,$PWD.ProviderPath))"));
   assert.deepEqual(plain(announceCwd(cmd)), { args: [], env: { PROMPT: '$e]9;9;$P$e\\$P$G' } });
   assert.match(announceCwd(gitbash).env.PROMPT_COMMAND, /pwd -W/);
   assert.deepEqual(plain(announceCwd(zsh)), { args: ['-l'], env: {} });
