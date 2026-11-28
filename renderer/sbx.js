@@ -496,6 +496,9 @@ async function openSbxSetup() {
     }));
     modal.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => {
       const step = cfg.setup[Number(b.dataset.run)];
+      // Une configuration enregistrée avant ce contrôle peut encore avoir un {secret:…} entre apostrophes.
+      const problem = sbxSecretProblem(step.cmd);
+      if (problem) return toast(`Étape « ${step.label} » : ${problem}`);
       const secrets = await askSecrets(step.cmd);
       if (secrets == null) return;
       markDone(step.id);
@@ -509,14 +512,69 @@ async function openSbxSetup() {
 
 const secretNames = (cmd) => [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
 
-// La commande tapée dans le shell : chaque {secret:NOM} (guillemets autour compris) devient la variable NOM
-// du shell, effacée juste après la commande.
+// Chaque {secret:NOM} de cmd et ce qui l'entoure : « seul » (rien autour, ou seul entre guillemets ou apostrophes,
+// qui sont alors retirés), « guillemets » (dans un texte entre "…") ou « apostrophes » (dans un texte entre '…').
+// esc : le caractère d'échappement des guillemets dans un texte entre "…" (\ pour bash, ` pour PowerShell).
+function secretSpots(cmd, esc) {
+  const spots = [];
+  let quote = null;
+  let opened = -1;
+  const secret = /\{secret:(\w+)\}/y;
+  for (let i = 0; i < cmd.length; i++) {
+    secret.lastIndex = i;
+    const m = secret.exec(cmd);
+    if (m) {
+      const end = i + m[0].length;
+      if (quote && opened === i - 1 && cmd[end] === quote) {
+        spots.push({ start: i - 1, end: end + 1, name: m[1], around: 'seul' });
+        quote = null;
+        i = end;
+        continue;
+      }
+      spots.push({ start: i, end, name: m[1], around: quote === '"' ? 'guillemets' : quote === "'" ? 'apostrophes' : 'seul' });
+      i = end - 1;
+      continue;
+    }
+    const c = cmd[i];
+    if (quote === '"' && esc && c === esc) i++;
+    else if (quote ? c === quote : c === '"' || c === "'") {
+      quote = quote ? null : c;
+      opened = i;
+    }
+  }
+  return spots;
+}
+
+// Entre apostrophes, aucun shell ne remplace la variable : le texte « $env:NOM » partirait à la place du secret.
+function sbxSecretProblem(cmd, esc) {
+  const spot = secretSpots(cmd, esc).find((s) => s.around === 'apostrophes');
+  return spot
+    ? `{secret:${spot.name}} est entre apostrophes ('…') : le shell ne le remplacerait pas par le secret. Mets-le entre guillemets ("…"), ou seul.`
+    : null;
+}
+
+// La commande tapée dans le shell : chaque {secret:NOM} devient la variable NOM du shell, effacée juste après
+// la commande.
 function sbxSecretCommand(cmd, shell) {
   const names = secretNames(cmd);
   if (!names.length) return cmd;
   const family = shell?.family;
-  const ref = family === 'powershell' ? (n) => `$env:${n}` : family === 'cmd' ? (n) => `%${n}%` : (n) => `"$${n}"`;
-  const body = cmd.replace(/(['"]?)\{secret:(\w+)\}\1/g, (_m, _q, n) => ref(n));
+  const esc = family === 'powershell' ? '`' : family === 'cmd' ? null : '\\';
+  const problem = sbxSecretProblem(cmd, esc);
+  if (problem) throw new Error(problem);
+  // PowerShell : ${env:NOM} quand un caractère collé derrière pourrait prolonger le nom.
+  const ref = {
+    powershell: (n, _around, next) => (next && !/[\s"';|)]/.test(next) ? `\${env:${n}}` : `$env:${n}`),
+    cmd: (n, around) => (around === 'seul' ? `"%${n}%"` : `%${n}%`),
+    posix: (n, around) => (around === 'seul' ? `"$${n}"` : `\${${n}}`),
+  }[family === 'powershell' || family === 'cmd' ? family : 'posix'];
+  let body = '';
+  let last = 0;
+  for (const s of secretSpots(cmd, esc)) {
+    body += cmd.slice(last, s.start) + ref(s.name, s.around, cmd[s.end]);
+    last = s.end;
+  }
+  body += cmd.slice(last);
   if (family === 'powershell') return `${body}; ${names.map((n) => `Remove-Item Env:${n}`).join('; ')}`;
   if (family === 'cmd') return `${body} & ${names.map((n) => `set "${n}="`).join(' & ')}`;
   return `${body}; unset ${names.join(' ')}`;
@@ -556,6 +614,10 @@ function validateSbx(cfg) {
   for (const [list, field] of [['setup', 'cmd'], ['installs', 'script']]) {
     if (!Array.isArray(cfg[list])) return `« ${list} » doit être une liste.`;
     for (const it of cfg[list]) if (!it || typeof it !== 'object' || !it.id ||!it.label || typeof it[field] !== 'string') return `Chaque élément de « ${list} » doit avoir id, label et ${field}.`;
+  }
+  for (const st of cfg.setup) {
+    const problem = sbxSecretProblem(st.cmd);
+    if (problem) return `Étape « ${st.label} » : ${problem}`;
   }
   return null;
 }
