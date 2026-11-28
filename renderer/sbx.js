@@ -140,13 +140,28 @@ function sbxWatchGitRemote(s, rt, data) {
 
 // Discussion d'appoint (préparation du poste, installation…) : réutilisée si elle existe déjà.
 // La commande est tapée sans Entrée quand il faut attendre que la sandbox soit prête.
-function sbxHelper(name, cwd, folderId, text, enter) {
+// secrets : { NOM: valeur } des {secret:NOM} de text. Le shell est (re)lancé avec ces variables, et la commande
+// tapée ne contient que leur nom : la valeur n'est jamais affichée, ni gardée dans l'historique du shell.
+// fresh : relance aussi le shell sans secret, pour qu'il relise le Path (un programme vient d'être installé).
+function sbxHelper(name, cwd, folderId, text, enter, secrets, fresh) {
   let h = state.sessions.find((x) => x.helper === name);
   if (!h) {
     h = createSession({ kind: 'shell', name, cwd, folderId });
     h.helper = name;
   }
   const rt = runtime.get(h.id);
+  const hasSecrets = !!secrets && Object.keys(secrets).length > 0;
+  if (hasSecrets || fresh) {
+    const shell = shells.find((x) => x.id === h.shell) || shells[0];
+    const wslenv = hasSecrets && shell?.id === 'wsl' ? { WSLENV: Object.keys(secrets).map((n) => `${n}/u`).join(':') } : {};
+    const started = rt?.running || rt?.exited;
+    h.prefill = { text: sbxSecretCommand(text, shell), enter };
+    if (hasSecrets) secretEnvs.set(h.id, { ...secrets, ...wslenv });
+    activate(h.id);
+    if (started) startSession(h);
+    save();
+    return h;
+  }
   if (rt?.running) {
     activate(h.id);
     api.write(h.id, text + (enter ? '\r' : ''));
@@ -429,43 +444,89 @@ function sbxSessionMenu(m, s) {
 
 // ---------- Préparer le poste ----------
 
-function openSbxSetup() {
-  const cfg = sbxConfig();
-  const done = state.settings.sbxDone || {};
-  const rows = cfg.setup.map((st, i) => `
+let sbxPathChanged = false; // une étape admin a pu installer un programme : le shell d'aide doit relire le Path
+
+const setupRow = (st, done, attr, i) => `
     <div class="setup-step">
       <input type="checkbox" data-done="${esc(st.id)}" ${done[st.id] ? 'checked' : ''} title="Fait">
       <div class="info"><div>${esc(st.label)}</div><code>${esc(st.cmd)}</code></div>
-      <button type="button" data-run="${i}">Lancer</button>
-    </div>`).join('');
+      <button type="button" ${attr}="${i}">Lancer</button>
+    </div>`;
+
+async function openSbxSetup() {
+  const cfg = sbxConfig();
+  const done = state.settings.sbxDone || {};
+  // Sous Windows : ce qu'il faut avant sbx (hyperviseur, winget, sbx), lancé en administrateur.
+  const prereqs = await api.sbxPrereqs();
+  const before = prereqs.length ? `
+    <div class="setup-title">D'abord : sbx sur ce PC</div>
+    <p class="hint">Sans ces trois étapes, sbx ne peut pas marcher. Chacune s'ouvre dans un PowerShell administrateur, après la confirmation de Windows. Redémarre le PC après la première.</p>
+    <div class="setup-list">${prereqs.map((st, i) => setupRow(st, done, 'data-admin', i)).join('')}</div>
+    <div class="setup-title">Ensuite</div>` : '';
+  const rows = cfg.setup.map((st, i) => setupRow(st, done, 'data-run', i)).join('');
   openModal(`
     <h2>Préparer le poste</h2>
     <p class="hint">À faire une fois par PC. Chaque étape est lancée dans la discussion « Préparation du poste (sbx) ». Les secrets sont demandés au lancement et ne sont jamais enregistrés.</p>
+    ${before}
     <div class="setup-list">${rows || '<small>Aucune étape configurée.</small>'}</div>
     <div class="modal-actions"><button type="button" id="config">Configurer sbx</button><button type="button" id="cancel" class="primary">Fermer</button></div>`, (modal) => {
+    const markDone = (id) => {
+      const box = modal.querySelector(`[data-done="${CSS.escape(id)}"]`);
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+    };
     modal.querySelector('#cancel').addEventListener('click', closeModal);
     modal.querySelector('#config').addEventListener('click', openSbxConfig);
     modal.querySelectorAll('[data-done]').forEach((box) => box.addEventListener('change', () => {
       state.settings.sbxDone = { ...(state.settings.sbxDone || {}), [box.dataset.done]: box.checked };
       save();
     }));
+    modal.querySelectorAll('[data-admin]').forEach((b) => b.addEventListener('click', async () => {
+      const step = prereqs[Number(b.dataset.admin)];
+      b.disabled = true;
+      const res = await api.sbxAdmin(step.id);
+      b.disabled = false;
+      if (res.error) return toast(res.error);
+      markDone(step.id);
+      sbxPathChanged = true;
+      b.textContent = 'Relancer';
+      toast(step.id === 'windows-hyperv'
+        ? 'Une fenêtre PowerShell administrateur est ouverte. Quand elle a fini, redémarre le PC.'
+        : 'Une fenêtre PowerShell administrateur est ouverte : suis-la jusqu\'au bout.');
+    }));
     modal.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => {
       const step = cfg.setup[Number(b.dataset.run)];
-      const cmd = await askSecrets(step.cmd);
-      if (cmd == null) return;
-      const box = modal.querySelector(`[data-done="${CSS.escape(step.id)}"]`);
-      box.checked = true;
-      box.dispatchEvent(new Event('change'));
-      sbxHelper('Préparation du poste (sbx)', info.home, null, cmd, true);
+      const secrets = await askSecrets(step.cmd);
+      if (secrets == null) return;
+      markDone(step.id);
+      // Après une installation en administrateur, un shell neuf relit le Path : sbx y est trouvé.
+      sbxHelper('Préparation du poste (sbx)', info.home, null, step.cmd, true, secrets, sbxPathChanged);
+      sbxPathChanged = false;
       b.textContent = 'Relancer';
     }));
   });
 }
 
+const secretNames = (cmd) => [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
+
+// La commande tapée dans le shell : chaque {secret:NOM} (guillemets autour compris) devient la variable NOM
+// du shell, effacée juste après la commande.
+function sbxSecretCommand(cmd, shell) {
+  const names = secretNames(cmd);
+  if (!names.length) return cmd;
+  const family = shell?.family;
+  const ref = family === 'powershell' ? (n) => `$env:${n}` : family === 'cmd' ? (n) => `%${n}%` : (n) => `"$${n}"`;
+  const body = cmd.replace(/(['"]?)\{secret:(\w+)\}\1/g, (_m, _q, n) => ref(n));
+  if (family === 'powershell') return `${body}; ${names.map((n) => `Remove-Item Env:${n}`).join('; ')}`;
+  if (family === 'cmd') return `${body} & ${names.map((n) => `set "${n}="`).join(' & ')}`;
+  return `${body}; unset ${names.join(' ')}`;
+}
+
 // Demande chaque {secret:NOM} dans une petite fenêtre par-dessus, sans rien enregistrer.
+// Rend { NOM: valeur } ({} sans secret), ou null si l'utilisateur annule.
 function askSecrets(cmd) {
-  const names = [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
-  if (!names.length) return Promise.resolve(cmd);
+  const names = secretNames(cmd);
+  if (!names.length) return Promise.resolve({});
   return new Promise((resolve) => {
     const layer = document.createElement('div');
     layer.className = 'secret-layer';
@@ -481,7 +542,7 @@ function askSecrets(cmd) {
     form.addEventListener('keydown', (e) => e.key === 'Escape' && (e.stopPropagation(), finish(null)));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      finish(cmd.replace(/\{secret:(\w+)\}/g, (_m, n) => form[n].value));
+      finish(Object.fromEntries(names.map((n) => [n, form[n].value])));
     });
   });
 }
@@ -494,7 +555,7 @@ function validateSbx(cfg) {
   if (!cfg.cli.exec.includes('{script}')) return 'cli.exec doit contenir {script}.';
   for (const [list, field] of [['setup', 'cmd'], ['installs', 'script']]) {
     if (!Array.isArray(cfg[list])) return `« ${list} » doit être une liste.`;
-    for (const it of cfg[list]) if (!it.id || !it.label || typeof it[field] !== 'string') return `Chaque élément de « ${list} » doit avoir id, label et ${field}.`;
+    for (const it of cfg[list]) if (!it || typeof it !== 'object' || !it.id ||!it.label || typeof it[field] !== 'string') return `Chaque élément de « ${list} » doit avoir id, label et ${field}.`;
   }
   return null;
 }

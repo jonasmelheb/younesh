@@ -30,11 +30,11 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 - **Fast**: GPU rendering (WebGL), configurable scrollback.
 - **sbx sandboxes**: the ⧉ Sandbox button, next to ›_ Terminal, creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
   - `cli`: the sbx commands themselves (create, open, exec, remove);
-  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist;
+  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist. On Windows it starts with the three steps sbx cannot work without (Windows Hypervisor Platform, winget, sbx), each opened in an administrator PowerShell after Windows asks for confirmation;
   - `installs`: what can be installed inside a sandbox, chosen per project and sent as a single `exec`.
 
   The cube button, next to search, also **opens an existing sandbox**: Younesh lists the ones on the PC (`sbx ls`), even those created in another terminal, and reopens it in a discussion.
-  The configuration is stored locally and can be imported or exported as JSON (right-click the cube → Configure sbx). Placeholders: `{projet}`, `{dossier}`, `{script}`, and `{secret:NAME}`, asked when the command runs and never saved.
+  The configuration is stored locally and can be imported or exported as JSON (right-click the cube → Configure sbx). Placeholders: `{projet}`, `{dossier}`, `{script}`, and `{secret:NAME}`, asked when the command runs and never saved: Younesh hands it to the shell as an environment variable, the typed command only holds its name (`$env:NAME`, `%NAME%` or `$NAME`), and the "Préparation du poste (sbx)" tab is not kept from one session to the next.
 - **SSH and tunnels** (turn on in Settings): the server button adds SSH connections to the sidebar, like any session, or imports them from `~/.ssh/config`. Younesh runs the OpenSSH client that ships with Windows, so keys, the SSH agent and `known_hosts` work as usual. **Tunnels** (port forwarding) run in the background, each with its own on/off switch: local (`-L`, a server's database on `localhost`), remote (`-R`) or a SOCKS proxy (`-D`). Younesh asks for a password, passphrase or new server fingerprint in a small window when ssh needs one, reopens a tunnel that drops, and can open tunnels when it starts. No password is ever saved.
 - **Startup command**: e.g. `npm run dev`, restarted in one click.
 - **Launch a whole folder**: ▶ on a folder starts all its sessions (server, Claude, tests…) at once; « Stop all » stops them.
