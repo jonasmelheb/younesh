@@ -13,8 +13,8 @@ const { loadMain, loadRenderer } = require('./helpers/load');
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const m = loadMain();
-const { claudeHook, writeClaudeFiles, savedClaudeId, hasTranscript, claudeConfigDir, claudeEnv, cleanEnv } = m.pick(
-  'claudeHook', 'writeClaudeFiles', 'savedClaudeId', 'hasTranscript', 'claudeConfigDir', 'claudeEnv', 'cleanEnv');
+const { claudeHook, writeClaudeFiles, savedClaudeId, hasTranscript, claudeConfigDir, claudeEnv, cleanEnv, presentFiles } = m.pick(
+  'claudeHook', 'writeClaudeFiles', 'savedClaudeId', 'hasTranscript', 'claudeConfigDir', 'claudeEnv', 'cleanEnv', 'presentFiles');
 
 const ID = '0f8e5f2c-3b1d-4c55-9a2e-6d7f8a9b0c1d';
 const OTHER = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -120,6 +120,20 @@ test('claudeEnv : fichier d\'id et hook, ZDOTDIR pour zsh seulement', () => {
   assert.deepEqual(plain(claudeEnv({ ZDOTDIR: '/d/shell/zsh' }, 's1', '/bin/zsh', files)), { ...base, ZDOTDIR: '/d/shell/zsh' });
   assert.deepEqual(plain(claudeEnv({}, '../x', '/bin/zsh', files)), {});
   assert.deepEqual(plain(claudeEnv({}, 's1', '/bin/zsh', null)), {});
+});
+
+test('presentFiles ne garde que les fichiers d\'intégration encore là, vérifiés au lancement', (t) => {
+  const files = plain(writeClaudeFiles(tempDir(t), 'darwin'));
+  assert.deepEqual(plain(presentFiles(files)), files);
+  fs.rmSync(path.join(files.zdotdir, '.zshrc'));
+  assert.deepEqual(plain(presentFiles(files)), { ...files, zdotdir: null });
+  fs.rmSync(files.bashrc);
+  assert.deepEqual(plain(presentFiles(files)), { ...files, zdotdir: null, bashrc: null });
+  // Sans ZDOTDIR de Younesh, zsh garde celui de l'utilisateur.
+  assert.equal('ZDOTDIR' in plain(claudeEnv({}, 's1', '/bin/zsh', presentFiles(files))), false);
+  fs.rmSync(files.hook);
+  assert.equal(presentFiles(files), null);
+  assert.equal(presentFiles(null), null);
 });
 
 test('cleanEnv retire aussi les variables que Younesh pose dans ses terminaux', () => {

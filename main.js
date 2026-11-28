@@ -342,14 +342,24 @@ function hasTranscript(config, id) {
 function claudeEnv(env, sid, shellPath, files) {
   if (!files || !SESSION_ID.test(sid || '')) return {};
   const out = { YOUNESH_ID_FILE: path.join(files.ids, sid), YOUNESH_CLAUDE_SETTINGS: files.hook };
-  if (path.basename(shellPath || '') === 'zsh') {
+  if (path.basename(shellPath || '') === 'zsh' && files.zdotdir) {
     out.ZDOTDIR = files.zdotdir;
     if (env.ZDOTDIR && env.ZDOTDIR !== files.zdotdir) out.YOUNESH_USER_ZDOTDIR = env.ZDOTDIR;
   }
   return out;
 }
 
+// Fichiers d'intégration encore présents au lancement d'un terminal. Sans eux, ZDOTDIR ou --rcfile feraient perdre
+// à zsh ou bash le profil de l'utilisateur : zdotdir ou bashrc valent alors null. Sans le hook, rien du tout.
+function presentFiles(files) {
+  if (!files || !fs.existsSync(files.hook)) return null;
+  const zsh = Object.keys(ZSH_FILES).every((name) => fs.existsSync(path.join(files.zdotdir, name)));
+  return { ...files, zdotdir: zsh ? files.zdotdir : null, bashrc: fs.existsSync(files.bashrc) ? files.bashrc : null };
+}
+
 let claudeFiles = null;
+
+ipcMain.handle('claude:files', () => presentFiles(claudeFiles));
 
 ipcMain.handle('claude:find', async (_e, sid, claudeId) => {
   if (!claudeFiles) return null;
@@ -414,7 +424,7 @@ ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols,
     cols: cols || 80,
     rows: rows || 24,
     cwd: dir,
-    env: { ...env, ...(claude ? claudeEnv(env, id, shellPath, claudeFiles) : {}), ...extraEnv, TERM_PROGRAM: 'Younesh', COLORTERM: 'truecolor' },
+    env: { ...env, ...(claude ? claudeEnv(env, id, shellPath, presentFiles(claudeFiles)) : {}), ...extraEnv, TERM_PROGRAM: 'Younesh', COLORTERM: 'truecolor' },
     useConpty: isWin ? true : undefined,
   });
   ptys.set(id, term);

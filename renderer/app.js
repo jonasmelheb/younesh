@@ -653,7 +653,7 @@ function shellLaunch(shell, cmd, { announce = false, integrate = false } = {}) {
   if (announce && shell.id === 'gitbash') env.PROMPT_COMMAND = "printf '\\033]9;9;%s\\033\\\\' \"$(pwd -W)\"";
   let args = shell.args;
   let relaunch = '';
-  if (integrate && shellName(shell) === 'bash') {
+  if (integrate && shellName(shell) === 'bash' && info.claude.bashrc) {
     // bash ne lit pas --rcfile en shell de connexion : le bashrc de Younesh charge alors lui-même les fichiers de connexion.
     const login = args.some((a) => a === '--login' || a === '-l');
     const rcfile = info.platform === 'win32' ? info.claude.bashrc.replace(/\\/g, '/') : info.claude.bashrc;
@@ -661,7 +661,7 @@ function shellLaunch(shell, cmd, { announce = false, integrate = false } = {}) {
     if (login) env.YOUNESH_BASH_LOGIN = '1';
   }
   // zsh remet le ZDOTDIR de l'utilisateur en fin de démarrage : le shell relancé doit repasser par celui de Younesh.
-  if (integrate && shellName(shell) === 'zsh') relaunch = `export ZDOTDIR=${quotePosix(info.claude.zdotdir)}; `;
+  if (integrate && shellName(shell) === 'zsh' && info.claude.zdotdir) relaunch = `export ZDOTDIR=${quotePosix(info.claude.zdotdir)}; `;
   if (!cmd) return { args, env };
   const word = (a) => (/^[\w.,:=+\/-]+$/.test(a) ? a : quotePosix(a));
   return { args: [...args, '-i', '-c', `${cmd}; ${relaunch}exec ${quotePosix(shell.path)} ${args.map(word).join(' ')}`], env };
@@ -676,6 +676,9 @@ async function startSession(s) {
     return;
   }
   const hasGit = s.sbx && !s.sbx.created ? await api.hasGit(s.cwd) : undefined;
+  // Fichiers d'intégration revérifiés au lancement d'une discussion qui peut les recevoir : un fichier disparu
+  // n'est plus utilisé (main.js ne les réécrit qu'au démarrage de Younesh).
+  if (hooked(s, shell)) info.claude = await api.claudeFiles().catch(() => null);
   const integrate = hooked(s, shell);
   // Conversation à reprendre : le dernier id noté par le hook, sinon celui que Younesh a donné à la discussion.
   const found = integrate && (s.kind === 'claude' || s.claudeLive) ? await api.claudeFind(s.id, s.kind === 'claude' ? s.claudeId : null).catch(() => null) : null;

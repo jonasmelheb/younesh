@@ -383,3 +383,8 @@ test('setInClaude : claudeLive suit Claude dans un terminal, retombe quand l\'in
   setInClaude(undefined, rt, false);
   assert.equal(rt.inClaude, false);
 });
+
+test('shellLaunch : sans bashrc ni dossier zsh de Younesh, bash et zsh gardent leurs arguments', () => withInfo('darwin', { ...macClaude, bashrc: null, zdotdir: null }, () => {
+  assert.deepEqual(plain(shellLaunch(bash, 'ls', { integrate: true })), { args: ['-l', '-i', '-c', "ls; exec '/bin/bash' -l"], env: {} });
+  assert.deepEqual(plain(shellLaunch(zsh, 'ls', { integrate: true })).args, ['-l', '-i', '-c', "ls; exec '/bin/zsh' -l"]);
+}));
