@@ -21,20 +21,20 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 - **Sessions in a sidebar**: each terminal session has a name, a working directory and a shell. PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL are detected automatically.
 - **Colored folders**: create folders, pick a color (palette or custom), collapse them, rename them with a double-click. A session can have its own color too. A colored folder tints everything inside it with a pale shade of its color.
 - **Drag and drop**: move sessions between folders and reorder sessions and folders.
-- **Claude Code sessions**: the ✳ Claude button starts `claude` in the chosen directory. Each session keeps its own conversation and resumes it after Younesh is closed.
+- **Claude Code sessions**: the ✳ Claude button opens the "New discussion" window with Claude Code preselected (you can pick Terminal there; Ctrl+Shift+N goes straight to Claude); Claude Code starts `claude` in the chosen directory. Each session keeps its own conversation and resumes it after Younesh is closed.
 - **Claude is waiting**: when Claude stops working and waits for your answer, the session turns orange and the taskbar icon flashes (a Windows notification can be turned on in Settings). The terminal bell and OSC 9/777/99 notifications work too, for any program.
 - **Git branch** under each session name in the sidebar, read straight from `.git` (no git process). The folder path is in the top bar.
-- **Quick terminal**: the ›_ button opens a terminal right away in your home folder (`C:\Users\you`) with the default shell.
+- **Quick terminal**: the ›_ Terminal button, next to ✳ Claude, opens a terminal right away in your home folder (`C:\Users\you`) with the default shell.
 - **Session name from Claude**: `/rename` in Claude Code renames the session.
 - **Find in terminal** with highlighted matches, and a **quick switcher** to jump to any session or action in a few keystrokes.
 - **Fast**: GPU rendering (WebGL), configurable scrollback.
-- **sbx sandboxes**: the ⧉ button creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
+- **sbx sandboxes**: the ⧉ Sandbox button, next to ›_ Terminal, creates a sandbox for a project in a few clicks: pick the folder, tick what to install inside (plugins, system packages…), done. The setup is split in three layers so a new sbx version only touches the sbx commands:
   - `cli`: the sbx commands themselves (create, open, exec, remove);
-  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist;
+  - `setup`: one-time machine preparation (login, network policies, secrets), with a checklist. On Windows it starts with the three steps sbx cannot work without (Windows Hypervisor Platform, winget, sbx), each opened in an administrator PowerShell after Windows asks for confirmation;
   - `installs`: what can be installed inside a sandbox, chosen per project and sent as a single `exec`.
 
-  The ⧉ button also **opens an existing sandbox**: Younesh lists the ones on the PC (`sbx ls`), even those created in another terminal, and reopens it in a discussion.
-  The configuration is stored locally and can be imported or exported as JSON (right-click ⧉ → Configure sbx). Placeholders: `{projet}`, `{dossier}`, `{script}`, and `{secret:NAME}`, asked when the command runs and never saved.
+  The cube button, next to search, also **opens an existing sandbox**: Younesh lists the ones on the PC (`sbx ls`), even those created in another terminal, and reopens it in a discussion.
+  The configuration is stored locally and can be imported or exported as JSON (right-click the cube → Configure sbx). Placeholders: `{projet}`, `{dossier}`, `{script}`, and `{secret:NAME}`, asked when the command runs and never saved: Younesh hands it to the shell as an environment variable, the typed command only holds its name (`$env:NAME`, `%NAME%` or `$NAME`), and the "Préparation du poste (sbx)" tab is not kept from one session to the next. Put `{secret:NAME}` on its own or inside double quotes (`"Bearer {secret:NAME}"`), never inside a single-quoted string: the shell would not expand the variable there, so Younesh refuses the step and says why.
 - **SSH and tunnels** (turn on in Settings): the server button adds SSH connections to the sidebar, like any session, or imports them from `~/.ssh/config`. Younesh runs the OpenSSH client that ships with Windows, so keys, the SSH agent and `known_hosts` work as usual. **Tunnels** (port forwarding) run in the background, each with its own on/off switch: local (`-L`, a server's database on `localhost`), remote (`-R`) or a SOCKS proxy (`-D`). Younesh asks for a password, passphrase or new server fingerprint in a small window when ssh needs one, reopens a tunnel that drops, and can open tunnels when it starts. No password is ever saved.
 - **Startup command**: e.g. `npm run dev`, restarted in one click.
 - **Launch a whole folder**: ▶ on a folder starts all its sessions (server, Claude, tests…) at once; « Stop all » stops them.

@@ -121,3 +121,21 @@ test('which cherche le programme dans le Path sous Windows seulement', (t) => {
   const linux = loadMain('linux').pick('which').which;
   assert.equal(linux({ PATH: dir }, 'ssh'), 'ssh');
 });
+
+test('adminArgs ouvre un PowerShell administrateur avec la commande encodée, intacte', () => {
+  const { adminArgs } = loadMain('win32').pick('adminArgs');
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const cmd = "Install-Module -Name Microsoft.WinGet.Client -Force; Write-Output \"fini $env:USERNAME\"";
+  const args = adminArgs(ps, cmd);
+  assert.deepEqual(plain(args.slice(0, 3)), ['-NoProfile', '-NonInteractive', '-Command']);
+  assert.match(args[3], /^Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe' -Verb RunAs -ArgumentList '-NoExit','-NoProfile','-EncodedCommand','[A-Za-z0-9+/=]+'$/);
+  const encoded = /'-EncodedCommand','([^']+)'/.exec(args[3])[1];
+  assert.equal(Buffer.from(encoded, 'base64').toString('utf16le'), cmd);
+});
+
+test('SBX_PREREQS : hyperviseur, winget puis sbx, dans cet ordre', () => {
+  const { SBX_PREREQS } = loadMain('win32').pick('SBX_PREREQS');
+  assert.deepEqual(plain(SBX_PREREQS).map((s) => s.id), ['windows-hyperv', 'windows-winget', 'windows-sbx']);
+  assert.match(SBX_PREREQS[0].cmd, /Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All/);
+  assert.equal(SBX_PREREQS[2].cmd, 'winget install -h Docker.sbx');
+});

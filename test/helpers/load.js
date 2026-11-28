@@ -31,10 +31,11 @@ function sandbox(globals) {
 
 // Les scripts du renderer, dans l'ordre de renderer/index.html. Le média « sombre » se change via dark.matches.
 // window.younesh ne répond jamais : init() d'app.js reste en attente, sans toucher au DOM.
-function loadRenderer() {
+// api : quelques fonctions de window.younesh qui répondent quand même (spawn, write…), pour un test.
+function loadRenderer(api = {}) {
   const dark = { matches: true, addEventListener() {} };
   const pending = () => new Promise(() => {});
-  const box = sandbox({ document: {}, younesh: new Proxy({}, { get: () => pending }) });
+  const box = sandbox({ document: {}, younesh: new Proxy({}, { get: (_t, k) => api[k] || pending }) });
   box.ctx.window = box.ctx;
   box.ctx.matchMedia = () => dark;
   for (const file of ['renderer/themes.js', 'renderer/sbx.js', 'renderer/ssh.js', 'renderer/app.js']) box.load(file);

@@ -13,6 +13,7 @@ const CLAUDE_QUIET_MS = 3000;
 let saveTimer = null;
 let branches = {}; // dossier -> branche git
 let savedBuffers = {}; // id -> contenu du terminal à la fermeture précédente
+const secretEnvs = new Map(); // id -> { NOM: valeur } pour le prochain lancement du shell, en mémoire seulement
 let split = null; // { left, right } quand deux discussions sont côte à côte
 const RESTORE_LINES = 1000;
 let search = '';
@@ -50,7 +51,18 @@ function settings() {
 
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api.saveStore(state), 250);
+  saveTimer = setTimeout(() => api.saveStore(storedState()), 250);
+}
+
+// Ce qui part sur le disque. Une commande d'aide qui attend un secret n'y va jamais : au relancement de Younesh,
+// elle serait retapée sans la variable qui porte le secret.
+function storedState() {
+  const sessions = state.sessions.map((s) => {
+    if (!s.prefill?.secret) return s;
+    const { prefill, ...rest } = s;
+    return rest;
+  });
+  return { ...state, sessions };
 }
 
 // ---------- Démarrage ----------
@@ -172,6 +184,14 @@ function ensureTerminal(s) {
     scrollback: st.scrollback,
     theme: themeOf(st.theme).term,
     macOptionIsMeta: true,
+    // Liens OSC 8 (texte qui cache une adresse, comme en écrit Claude Code) : sans ce gestionnaire, xterm demande
+    // « Do you want to navigate to… » puis ouvre une fenêtre vide que main.js refuse, et rien ne s'ouvre.
+    // xterm ne passe ici que les adresses http(s) ; les autres schémas restent ignorés.
+    linkHandler: {
+      activate: (_e, url) => {
+        if (/^https?:\/\//i.test(url)) window.open(url);
+      },
+    },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -197,8 +217,10 @@ function ensureTerminal(s) {
   term.open(el);
   if (st.gpu) enableGpu(term);
   if (savedBuffers[s.id]) {
-    term.write(savedBuffers[s.id]);
-    term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
+    if (keepsBuffer(s)) {
+      term.write(savedBuffers[s.id]);
+      term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
+    }
     delete savedBuffers[s.id];
   }
   // Un fichier ou dossier glissé dans le terminal y colle son chemin.
@@ -512,9 +534,11 @@ function collectBuffers() {
   const out = { ...savedBuffers };
   for (const [id, rt] of runtime) {
     const s = sessionById(id);
-    if (s?.kind === 'shell' || s?.kind === 'ssh') out[id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
+    if (keepsBuffer(s)) out[id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
   }
-  for (const id of Object.keys(out)) if (!sessionById(id) && !state.closed.some((c) => c.id === id)) delete out[id];
+  // Une discussion d'aide (préparation du poste, installation) n'est jamais gardée, ni ce qu'une version
+  // précédente en avait gardé : une commande avec un secret y était tapée en clair.
+  for (const id of Object.keys(out)) if (!keepsBuffer(sessionById(id) || state.closed.find((c) => c.id === id))) delete out[id];
   return out;
 }
 
@@ -568,9 +592,15 @@ async function startSession(s) {
   rt.running = true;
   rt.exited = false;
   updateDot(s.id);
+  // Les secrets d'une étape vont dans l'environnement du shell, une seule fois : jamais tapés ni enregistrés.
+  // withSecrets : ce shell a reçu des secrets, sbxHelper le relancera à neuf avant de le réutiliser.
+  const secrets = secretEnvs.get(s.id);
+  const env = { ...run.env, ...secrets };
+  secretEnvs.delete(s.id);
+  rt.withSecrets = !!secrets;
   try {
     // sandbox : sous Windows, main.js surveille les git bloqués tant que ce terminal tourne.
-    await api.spawn({ id: s.id, ...run, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
+    await api.spawn({ id: s.id, ...run, env, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
     if (s.kind === 'sandbox' && s.sbx) sbxShowLoading(rt, s.sbx.created ? 'Démarrage de la sandbox' : 'Création de la sandbox');
     if (s.kind === 'claude' && !s.claudeStarted) {
       s.claudeStarted = true;
@@ -581,11 +611,12 @@ async function startSession(s) {
       save();
     }
     // Commande tapée pour l'utilisateur (sans Entrée quand il doit d'abord attendre quelque chose).
+    // Une commande qui attend un secret n'est tapée que si ce lancement a reçu les variables.
     if (s.prefill) {
-      const { text, enter } = s.prefill;
+      const { text, enter, secret } = s.prefill;
       delete s.prefill;
       save();
-      setTimeout(() => api.write(s.id, text + (enter ? '\r' : '')), 1500);
+      if (!secret || secrets) setTimeout(() => api.write(s.id, text + (enter ? '\r' : '')), 1500);
     }
   } catch (err) {
     rt.running = false;
@@ -813,8 +844,13 @@ function closeSession(id, force) {
 
 const CLOSED_MAX = 10;
 
+// Contenu gardé d'une session à l'autre : shells et SSH, sauf les discussions d'aide de Younesh.
+function keepsBuffer(s) {
+  return (s?.kind === 'shell' || s?.kind === 'ssh') && !s.helper;
+}
+
 function rememberClosed(s, rt) {
-  if (rt && settings().restore && (s.kind === 'shell' || s.kind === 'ssh')) savedBuffers[s.id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
+  if (rt && settings().restore && keepsBuffer(s)) savedBuffers[s.id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
   state.closed.push(s);
   for (const old of state.closed.splice(0, Math.max(0, state.closed.length - CLOSED_MAX))) delete savedBuffers[old.id];
 }
@@ -1380,6 +1416,8 @@ function openModal(html, onReady) {
   const modal = $('#modal');
   modal.classList.remove('wide');
   modal.innerHTML = html;
+  // #modal défile quand la fenêtre est trop haute : une fenêtre ouverte depuis une autre repart du haut.
+  modal.scrollTop = 0;
   $('#modal-backdrop').hidden = false;
   onReady(modal);
   if (!modal.contains(document.activeElement)) modal.querySelector('input, select')?.focus();
@@ -1695,8 +1733,8 @@ function toggleSidebar() {
 }
 
 function bindUI() {
-  $('#btn-new').addEventListener('click', () => openNewDialog());
-  $('#btn-new-claude').addEventListener('click', () => openNewDialog({ kind: 'claude' }));
+  $('#btn-new').addEventListener('click', () => openNewDialog({ kind: 'claude' }));
+  $('#btn-new-sbx').addEventListener('click', () => openSbxNew());
   $('#btn-new-folder').addEventListener('click', () => createFolder());
   $('#btn-home').addEventListener('click', homeTerminal);
   $('#btn-sandbox').addEventListener('click', sbxButtonMenu);

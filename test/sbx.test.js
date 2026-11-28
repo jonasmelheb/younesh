@@ -27,9 +27,31 @@ test('sbxFill ne touche pas à {secret:NOM}, demandé plus tard', () => {
   assert.equal(sbxFill('login {secret:TOKEN} {projet}', { projet: 'p', secret: 'x' }), 'login {secret:TOKEN} p');
 });
 
-test('askSecrets rend la commande telle quelle sans {secret:…}', async () => {
+test('askSecrets ne demande rien sans {secret:…}', async () => {
   const { askSecrets } = setup();
-  assert.equal(await askSecrets('sbx login'), 'sbx login');
+  assert.deepEqual(plain(await askSecrets('sbx login')), {});
+});
+
+test('sbxSecretCommand : la commande tapée nomme la variable, jamais la valeur, puis l\'efface', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  const cmd = 'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value {secret:GITLAB_TOKEN}';
+  assert.equal(sbxSecretCommand(cmd, { family: 'powershell' }),
+    'try { sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value $env:GITLAB_TOKEN } finally { Remove-Item Env:GITLAB_TOKEN -ErrorAction SilentlyContinue }');
+  assert.equal(sbxSecretCommand(cmd, { family: 'cmd' }),
+    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value "%GITLAB_TOKEN%" & set "GITLAB_TOKEN="');
+  assert.equal(sbxSecretCommand(cmd, { family: 'posix' }),
+    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value "$GITLAB_TOKEN"; unset GITLAB_TOKEN');
+});
+
+test('sbxSecretCommand : guillemets autour du secret retirés, plusieurs secrets, commande sans secret intacte', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  assert.equal(sbxSecretCommand('login \'{secret:A}\' "{secret:B}" {secret:A}', { family: 'powershell' }),
+    'try { login $env:A $env:B $env:A } finally { Remove-Item Env:A, Env:B -ErrorAction SilentlyContinue }');
+  assert.equal(sbxSecretCommand('login \'{secret:A}\' "{secret:B}"', { family: 'cmd' }), 'login "%A%" "%B%" & set "A=" & set "B="');
+  assert.equal(sbxSecretCommand('login --user={secret:U}', { family: 'posix' }), 'login --user="$U"; unset U');
+  assert.equal(sbxSecretCommand('sbx login', { family: 'powershell' }), 'sbx login');
 });
 
 test('sbxSlug donne un nom de sandbox sans accents ni caractères spéciaux', () => {
@@ -173,4 +195,188 @@ test('validateSbx valide un JSON importé', () => {
   const { validateSbx } = setup();
   const text = '{"cli":{"create":"c","open":"o","exec":"e {script}","remove":"r"},"setup":[{"id":"v","label":"V","cmd":"sbx version"}],"installs":[{"id":"i","label":"I","script":"ls"}]}';
   assert.equal(validateSbx(JSON.parse(text)), null);
+});
+
+test('sbxHelper avec un secret : relance le shell avec la variable, ne tape que son nom', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx login --token {secret:TOKEN}', true, { TOKEN: 'jeton-en-clair' });
+  assert.equal(h.prefill.text, 'try { sbx login --token $env:TOKEN } finally { Remove-Item Env:TOKEN -ErrorAction SilentlyContinue }');
+  assert.equal(h.prefill.secret, true);
+  assert.doesNotMatch(JSON.stringify(r.run('state', 'lire')), /jeton-en-clair/);
+  assert.deepEqual(plain(secretEnvs.get('h1')), { TOKEN: 'jeton-en-clair' });
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
+});
+
+test('sbxHelper avec fresh : relance le shell pour relire le Path, sans secret à poser', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'wsl', family: 'posix' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'wsl' }];
+    runtime.set('h1', { running: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', '/home/moi', null, 'sbx version', true, {}, true);
+  assert.equal(h.prefill.text, 'sbx version');
+  assert.equal(secretEnvs.has('h1'), false);
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
+});
+
+test('sbxSecretCommand : un secret au milieu d\'un texte entre guillemets reste dans ces guillemets', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  const cmd = 'curl --header "Authorization: Bearer {secret:T}" https://x';
+  assert.equal(sbxSecretCommand(cmd, { family: 'powershell' }),
+    'try { curl --header "Authorization: Bearer $env:T" https://x } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
+  assert.equal(sbxSecretCommand(cmd, { family: 'cmd' }), 'curl --header "Authorization: Bearer %T%" https://x & set "T="');
+  assert.equal(sbxSecretCommand(cmd, { family: 'posix' }), 'curl --header "Authorization: Bearer ${T}" https://x; unset T');
+});
+
+test('sbxSecretCommand : un caractère collé derrière le secret ne prolonge pas le nom de la variable', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  assert.equal(sbxSecretCommand('login --pass={secret:P}abc', { family: 'powershell' }),
+    'try { login --pass=${env:P}abc } finally { Remove-Item Env:P -ErrorAction SilentlyContinue }');
+  assert.equal(sbxSecretCommand('login "{secret:P}:x"', { family: 'powershell' }),
+    'try { login "${env:P}:x" } finally { Remove-Item Env:P -ErrorAction SilentlyContinue }');
+  assert.equal(sbxSecretCommand('login "{secret:P}abc"', { family: 'posix' }), 'login "${P}abc"; unset P');
+  assert.equal(sbxSecretCommand('login {secret:P}abc', { family: 'posix' }), 'login "$P"abc; unset P');
+});
+
+test('sbxSecretCommand : guillemets échappés dans un texte entre guillemets', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  assert.equal(sbxSecretCommand('echo "a \\" b {secret:T}"', { family: 'posix' }), 'echo "a \\" b ${T}"; unset T');
+  assert.equal(sbxSecretCommand('echo "a `" b {secret:T}"', { family: 'powershell' }),
+    'try { echo "a `" b $env:T" } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
+});
+
+test('sbxSecretCommand : \\ (bash) et ` (PowerShell) échappent aussi hors guillemets, jamais entre apostrophes', () => {
+  const { r } = setup();
+  const { sbxSecretCommand, sbxSecretProblem } = r.pick('sbxSecretCommand', 'sbxSecretProblem');
+  // bash : 'it'\''s …' reste un seul texte entre apostrophes, le secret n'y serait pas remplacé.
+  const bash = "echo 'it'\\''s {secret:T}'";
+  assert.match(sbxSecretProblem(bash, '\\'), /entre apostrophes/);
+  assert.match(sbxSecretProblem(bash), /entre apostrophes/);
+  assert.throws(() => sbxSecretCommand(bash, { family: 'posix' }), /entre apostrophes/);
+  // PowerShell : `' est une apostrophe écrite, '{secret:T}' est le secret seul entre apostrophes, retirées.
+  const pwsh = "echo `' '{secret:T}'";
+  assert.equal(sbxSecretProblem(pwsh), null);
+  assert.equal(sbxSecretCommand(pwsh, { family: 'powershell' }), "try { echo `' $env:T } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }");
+  // Hors guillemets, \" et `" ne commencent pas un texte entre guillemets.
+  assert.equal(sbxSecretCommand('echo \\" {secret:T}', { family: 'posix' }), 'echo \\" "$T"; unset T');
+  assert.equal(sbxSecretCommand('echo `" {secret:T}', { family: 'powershell' }), 'try { echo `" $env:T } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
+  // Entre apostrophes, \ n'échappe rien en bash : 'a\' ferme bien le texte, le secret qui suit est seul.
+  assert.equal(sbxSecretCommand("echo 'a\\' {secret:T}", { family: 'posix' }), "echo 'a\\' \"$T\"; unset T");
+});
+
+test('sbxSecretProblem sans shell connu refuse dès qu\'une lecture des échappements voit des apostrophes', () => {
+  const { r } = setup();
+  const { sbxSecretProblem, validateSbx } = r.pick('sbxSecretProblem', 'validateSbx');
+  const bash = "echo 'it'\\''s {secret:T}'";
+  // Lu sans échappement (cmd), le secret paraît seul : c'est la lecture bash qui le refuse.
+  assert.equal(sbxSecretProblem(bash, null), null);
+  assert.match(sbxSecretProblem(bash), /entre apostrophes/);
+  const cfg = { cli: { create: 'c', open: 'o', exec: 'x {script}', remove: 'r' }, setup: [{ id: 's', label: 'S', cmd: bash }], installs: [] };
+  assert.match(validateSbx(cfg), /^Étape « S » : \{secret:T\} est entre apostrophes/);
+});
+
+test('sbxSecretCommand refuse un secret au milieu d\'un texte entre apostrophes, au lieu d\'envoyer « $env:T »', () => {
+  const { r } = setup();
+  const { sbxSecretCommand, sbxSecretProblem } = r.pick('sbxSecretCommand', 'sbxSecretProblem');
+  const cmd = "curl --header 'Authorization: Bearer {secret:T}' https://x";
+  const problem = sbxSecretProblem(cmd);
+  assert.match(problem, /\{secret:T\} est entre apostrophes/);
+  assert.match(problem, /guillemets/);
+  for (const family of ['powershell', 'cmd', 'posix']) assert.throws(() => sbxSecretCommand(cmd, { family }), /entre apostrophes/);
+  assert.equal(sbxSecretProblem("login '{secret:T}'"), null);
+  assert.equal(sbxSecretProblem('login "Bearer {secret:T}" \'autre\''), null);
+  assert.equal(sbxSecretProblem("echo 'a' {secret:T} 'b'"), null);
+  assert.equal(sbxSecretProblem('sbx login'), null);
+});
+
+test('validateSbx refuse une étape avec un secret entre apostrophes', () => {
+  const { validateSbx } = setup();
+  const cfg = (cmd) => ({ cli: { create: 'c', open: 'o', exec: 'x {script}', remove: 'r' }, setup: [{ id: 'gl', label: 'Jeton GitLab', cmd }], installs: [] });
+  assert.match(validateSbx(cfg("sbx secret set-custom --value 'Bearer {secret:T}'")), /^Étape « Jeton GitLab » : \{secret:T\} est entre apostrophes/);
+  assert.equal(validateSbx(cfg('sbx secret set-custom --value "Bearer {secret:T}"')), null);
+  assert.equal(validateSbx(cfg("sbx secret set-custom --value '{secret:T}'")), null);
+});
+
+test('sbxHelper relance à neuf un shell qui a reçu des secrets, même sans nouveau secret', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true, withSecrets: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx version', true, {});
+  assert.deepEqual(plain(h.prefill), { text: 'sbx version', enter: true });
+  assert.equal(secretEnvs.has('h1'), false);
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
+});
+
+test('sbxHelper réutilise un shell propre sans le relancer', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true, withSecrets: false });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper } = r.pick('sbxHelper');
+  // Tapée tout de suite dans le shell qui tourne (api.write), sans relance ni commande en attente.
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx version', true, {});
+  assert.equal(h.prefill, undefined);
+  assert.deepEqual(calls, ['activate h1']);
+});
+
+// runSetupStep avec des faux : ce qui est demandé, tapé, coché et affiché.
+function setupStep(helper) {
+  const { r } = setup();
+  const seen = { asked: 0, done: [], toasts: [] };
+  r.set('askSecrets', async () => (seen.asked++, { T: 'jeton' }));
+  r.set('sbxHelper', helper);
+  r.set('toast', (m) => seen.toasts.push(m));
+  const { runSetupStep } = r.pick('runSetupStep');
+  return { seen, run: (step) => runSetupStep(step, (id) => seen.done.push(id)) };
+}
+
+test('runSetupStep refuse avant de demander le secret, sans cocher l\'étape', async () => {
+  const { seen, run } = setupStep(() => assert.fail('sbxHelper ne doit pas être appelé'));
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: "echo 'it'\\''s {secret:T}'" }), false);
+  assert.equal(seen.asked, 0);
+  assert.deepEqual(seen.done, []);
+  assert.match(seen.toasts[0], /^Étape « Jeton » : \{secret:T\} est entre apostrophes/);
+});
+
+test('runSetupStep : si sbxHelper échoue, un toast le dit et l\'étape n\'est pas cochée', async () => {
+  const { seen, run } = setupStep(() => { throw new Error('{secret:T} est entre apostrophes'); });
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: 'sbx login --token {secret:T}' }), false);
+  assert.equal(seen.asked, 1);
+  assert.deepEqual(seen.done, []);
+  assert.deepEqual(seen.toasts, ['Étape « Jeton » : {secret:T} est entre apostrophes']);
+});
+
+test('runSetupStep coche l\'étape une fois lancée', async () => {
+  const calls = [];
+  const { seen, run } = setupStep((...args) => calls.push(args));
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: 'sbx login --token {secret:T}' }), true);
+  assert.deepEqual(seen.done, ['gl']);
+  assert.deepEqual(seen.toasts, []);
+  assert.equal(calls[0][3], 'sbx login --token {secret:T}');
+  assert.deepEqual(plain(calls[0][5]), { T: 'jeton' });
 });
