@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('younesh', {
   onExit: (fn) => ipcRenderer.on('pty:exit', (_e, id, code) => fn(id, code)),
   loadBuffers: () => ipcRenderer.invoke('buffers:load'),
   saveBuffers: (data) => ipcRenderer.sendSync('buffers:save', data),
+  claudeFind: (id, claudeId) => ipcRenderer.invoke('claude:find', id, claudeId),
+  claudeForget: (id) => ipcRenderer.invoke('claude:forget', id),
   gitBranches: (dirs) => ipcRenderer.invoke('git:branches', dirs),
   sbxList: () => ipcRenderer.invoke('sbx:list'),
   sbxImage: (projet) => ipcRenderer.invoke('sbx:image', projet),

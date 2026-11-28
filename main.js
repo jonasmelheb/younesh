@@ -82,11 +82,13 @@ function saveStore(data) {
 const CLAUDE_MARKERS = ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID',
   'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_SESSION_ATTENDED',
   'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_BRIDGE_SESSION_ID'];
+// Variables que Younesh pose dans ses terminaux (claudeEnv) : un Younesh lancé depuis l'un d'eux ne doit pas en hériter.
+const YOUNESH_MARKERS = ['YOUNESH_ID_FILE', 'YOUNESH_CLAUDE_SETTINGS', 'YOUNESH_USER_ZDOTDIR', 'YOUNESH_BASH_LOGIN'];
 
 function cleanEnv(parent) {
   const env = { ...parent };
   const fromClaude = 'CLAUDECODE' in env || 'CLAUDE_CODE_CHILD_SESSION' in env;
-  for (const k of CLAUDE_MARKERS) delete env[k];
+  for (const k of [...CLAUDE_MARKERS, ...YOUNESH_MARKERS]) delete env[k];
   // Posées par l'outil de commandes de Claude, pas par l'utilisateur : un vrai terminal a des couleurs.
   if (fromClaude) {
     delete env.NO_COLOR;
@@ -205,6 +207,152 @@ function gitBranch(dir) {
   return null;
 }
 
+// ---------- Reprise de Claude ----------
+
+// Claude Code lance un hook SessionStart au démarrage, à la reprise, après /clear et /compact : il reçoit sur
+// son entrée un JSON avec le session_id du moment. Le hook de Younesh l'écrit dans le fichier $YOUNESH_ID_FILE,
+// un par discussion. Il passe par --settings, pour ce lancement seulement, sans toucher aux réglages de l'utilisateur.
+// Ce que SessionStart écrit est ajouté au contexte de Claude : le hook n'écrit rien, ni sortie ni erreur.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Id d'une discussion de Younesh : il sert de nom de fichier.
+const SESSION_ID = /^[\w-]{1,64}$/;
+
+const HOOK_SH = '{ in=$(cat); id=$(printf \'%s\' "$in" | sed -n \'s/.*"session_id" *: *"\\([0-9a-fA-F-]*\\)".*/\\1/p\' | head -n 1); '
+  + 'if [ ${#id} -eq 36 ] && [ -n "$YOUNESH_ID_FILE" ]; then printf \'%s\' "$id" > "$YOUNESH_ID_FILE"; fi; } >/dev/null 2>&1; exit 0';
+const HOOK_PS = "try{$j=[Console]::In.ReadToEnd()|ConvertFrom-Json; if($env:YOUNESH_ID_FILE -and $j.session_id -match '^[0-9a-fA-F-]{36}$'){[IO.File]::WriteAllText($env:YOUNESH_ID_FILE,$j.session_id)}}catch{}; exit 0";
+
+// Réglages passés à claude --settings. Le hook est lancé sans shell autour (command et args).
+function claudeHook(platform, powershell = 'powershell.exe') {
+  const hook = platform === 'win32'
+    ? { type: 'command', command: powershell, args: ['-NoProfile', '-NonInteractive', '-Command', HOOK_PS] }
+    : { type: 'command', command: '/bin/sh', args: ['-c', HOOK_SH] };
+  return { hooks: { SessionStart: [{ hooks: [hook] }] } };
+}
+
+// Fonction claude des shells posix : elle ajoute le hook, sauf si la commande a déjà ses propres --settings.
+const POSIX_CLAUDE = [
+  'function claude {',
+  '  case " $* " in',
+  '    *" --settings "*|*" --settings="*) command claude "$@" ;;',
+  '    *) if [ -n "${YOUNESH_CLAUDE_SETTINGS:-}" ]; then command claude --settings "$YOUNESH_CLAUDE_SETTINGS" "$@"; else command claude "$@"; fi ;;',
+  '  esac',
+  '}',
+];
+
+// zsh : ZDOTDIR pointe sur le dossier de Younesh le temps du démarrage, comme le fait VS Code. Chaque fichier
+// charge celui de l'utilisateur ($YOUNESH_USER_ZDOTDIR, sinon $HOME), puis le dernier remet le ZDOTDIR d'origine.
+const ZSH_RESTORE = 'if [[ -n ${YOUNESH_USER_ZDOTDIR:-} ]]; then ZDOTDIR=$YOUNESH_USER_ZDOTDIR; else unset ZDOTDIR; fi; unset _younesh_zdotdir';
+const zshLoad = (name) => [
+  '_younesh_zdotdir=$ZDOTDIR',
+  'ZDOTDIR=${YOUNESH_USER_ZDOTDIR:-$HOME}',
+  `[[ -f "$ZDOTDIR/${name}" ]] && builtin source "$ZDOTDIR/${name}"`,
+];
+const ZSH_FILES = {
+  '.zshenv': [
+    '# Younesh : intégration de shell. Charge le .zshenv de l\'utilisateur.',
+    '[[ ${YOUNESH_USER_ZDOTDIR:-} == "$ZDOTDIR" ]] && unset YOUNESH_USER_ZDOTDIR',
+    ...zshLoad('.zshenv'),
+    '# Le .zshenv de l\'utilisateur peut ranger ses autres fichiers ailleurs.',
+    '[[ $ZDOTDIR != "$HOME" ]] && export YOUNESH_USER_ZDOTDIR=$ZDOTDIR',
+    'ZDOTDIR=$_younesh_zdotdir',
+  ],
+  '.zprofile': ['# Younesh : intégration de shell.', ...zshLoad('.zprofile'), 'ZDOTDIR=$_younesh_zdotdir'],
+  '.zshrc': [
+    '# Younesh : intégration de shell. Le .zshrc de l\'utilisateur, puis la fonction claude.',
+    ...zshLoad('.zshrc'),
+    ...POSIX_CLAUDE,
+    '# Shell de connexion : .zlogin vient encore après et remettra le dossier de l\'utilisateur.',
+    `if [[ -o login ]]; then ZDOTDIR=$_younesh_zdotdir; else ${ZSH_RESTORE}; fi`,
+  ],
+  '.zlogin': ['# Younesh : intégration de shell.', ...zshLoad('.zlogin'), ZSH_RESTORE],
+};
+
+// bash : chargé à la place de ~/.bashrc (--rcfile). bash ne lit pas --rcfile en shell de connexion : Younesh le
+// lance sans --login et charge lui-même les fichiers de connexion quand YOUNESH_BASH_LOGIN est posé.
+const BASHRC = [
+  '# Younesh : intégration de shell. Les fichiers de l\'utilisateur, puis la fonction claude.',
+  'if [ -n "${YOUNESH_BASH_LOGIN:-}" ]; then',
+  '  [ -f /etc/profile ] && . /etc/profile',
+  '  if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"; elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"; elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"; fi',
+  'else',
+  '  [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"',
+  'fi',
+  ...POSIX_CLAUDE,
+];
+
+// Fichiers réécrits à chaque démarrage dans le dossier de données de Younesh. null si l'écriture échoue :
+// les discussions se lancent alors comme avant.
+function writeClaudeFiles(dir, platform, powershell) {
+  const files = {
+    hook: path.join(dir, 'claude-hook.json'),
+    ids: path.join(dir, 'claude-ids'),
+    zdotdir: path.join(dir, 'shell', 'zsh'),
+    bashrc: path.join(dir, 'shell', 'bashrc'),
+  };
+  try {
+    fs.mkdirSync(files.ids, { recursive: true });
+    fs.mkdirSync(files.zdotdir, { recursive: true });
+    fs.writeFileSync(files.hook, JSON.stringify(claudeHook(platform, powershell), null, 2));
+    for (const [name, lines] of Object.entries(ZSH_FILES)) fs.writeFileSync(path.join(files.zdotdir, name), lines.join('\n') + '\n');
+    fs.writeFileSync(files.bashrc, BASHRC.join('\n') + '\n');
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+// Dernier id de conversation noté par le hook pour cette discussion, ou null.
+function savedClaudeId(ids, sid) {
+  if (!SESSION_ID.test(sid || '')) return null;
+  try {
+    const id = fs.readFileSync(path.join(ids, sid), 'utf8').trim();
+    return UUID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function claudeConfigDir(env) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'CLAUDE_CONFIG_DIR');
+  return (key && env[key]) || path.join(os.homedir(), '.claude');
+}
+
+// Une conversation existe quand Claude Code garde son transcript, <config>/projects/<projet>/<id>.jsonl.
+// Seul le nom des fichiers compte : leur contenu, propre à Claude Code, n'est jamais lu.
+function hasTranscript(config, id) {
+  if (!UUID.test(id || '')) return false;
+  const projects = path.join(config, 'projects');
+  try {
+    return fs.readdirSync(projects).some((p) => fs.existsSync(path.join(projects, p, `${id}.jsonl`)));
+  } catch {
+    return false;
+  }
+}
+
+// Environnement d'une discussion locale qui reçoit le hook. Pour zsh, ZDOTDIR mène d'abord aux fichiers de Younesh.
+function claudeEnv(env, sid, shellPath, files) {
+  if (!files || !SESSION_ID.test(sid || '')) return {};
+  const out = { YOUNESH_ID_FILE: path.join(files.ids, sid), YOUNESH_CLAUDE_SETTINGS: files.hook };
+  if (path.basename(shellPath || '') === 'zsh') {
+    out.ZDOTDIR = files.zdotdir;
+    if (env.ZDOTDIR && env.ZDOTDIR !== files.zdotdir) out.YOUNESH_USER_ZDOTDIR = env.ZDOTDIR;
+  }
+  return out;
+}
+
+let claudeFiles = null;
+
+ipcMain.handle('claude:find', async (_e, sid, claudeId) => {
+  if (!claudeFiles) return null;
+  const id = savedClaudeId(claudeFiles.ids, sid) || (UUID.test(claudeId || '') ? claudeId : null);
+  return { id, exists: !!id && hasTranscript(claudeConfigDir(await freshEnv()), id) };
+});
+// Discussion supprimée pour de bon : son fichier d'id part avec elle.
+ipcMain.handle('claude:forget', (_e, sid) => {
+  if (!claudeFiles || !SESSION_ID.test(sid || '')) return;
+  try { fs.rmSync(path.join(claudeFiles.ids, sid), { force: true }); } catch {}
+});
+
 ipcMain.handle('store:load', () => loadStore());
 // Contenu des terminaux, gardé à part pour ne pas alourdir le fichier de réglages.
 ipcMain.handle('buffers:load', () => {
@@ -226,7 +374,8 @@ ipcMain.handle('store:save', (_e, data) => {
   saveStore({ ...data, window: store.window });
 });
 ipcMain.handle('shells:list', () => detectShells());
-ipcMain.handle('app:info', () => ({ platform: process.platform, home: os.homedir(), version: app.getVersion() }));
+// claude : chemins du hook et de l'intégration de shell, ou null s'ils n'ont pas pu être écrits.
+ipcMain.handle('app:info', () => ({ platform: process.platform, home: os.homedir(), version: app.getVersion(), claude: claudeFiles }));
 ipcMain.handle('dialog:folder', async (_e, defaultPath) => {
   const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath });
   return res.canceled ? null : res.filePaths[0];
@@ -246,7 +395,8 @@ ipcMain.handle('pty:cwd', (_e, id) => new Promise((resolve) => {
   execFile('lsof', ['-a', '-p', String(term.pid), '-d', 'cwd', '-Fn'], { timeout: 3000 }, (_err, out) => resolve(/^n(.+)$/m.exec(out || '')?.[1] || null));
 }));
 
-ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols, rows, env: extraEnv, sandbox }) => {
+// claude : discussion locale qui reçoit le hook de Claude (claudeEnv).
+ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols, rows, env: extraEnv, sandbox, claude }) => {
   const env = await freshEnv();
   ptys.get(id)?.kill();
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
@@ -255,7 +405,7 @@ ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols,
     cols: cols || 80,
     rows: rows || 24,
     cwd: dir,
-    env: { ...env, ...extraEnv, TERM_PROGRAM: 'Younesh', COLORTERM: 'truecolor' },
+    env: { ...env, ...(claude ? claudeEnv(env, id, shellPath, claudeFiles) : {}), ...extraEnv, TERM_PROGRAM: 'Younesh', COLORTERM: 'truecolor' },
     useConpty: isWin ? true : undefined,
   });
   ptys.set(id, term);
@@ -620,6 +770,8 @@ if (isWin) app.setAppUserModelId('com.jonasmelheb.younesh');
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(isWin ? null : Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  claudeFiles = writeClaudeFiles(app.getPath('userData'), process.platform, powershell);
   createWindow();
 });
 app.on('window-all-closed', () => {
