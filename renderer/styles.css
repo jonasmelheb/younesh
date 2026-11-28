@@ -46,7 +46,8 @@ button, input, select { font: inherit; color: inherit; }
 body.mac .sidebar-top { padding-left: 84px; }
 .brand { font-weight: 600; letter-spacing: .2px; color: var(--muted); }
 .sidebar-actions { display: flex; gap: 6px; padding: 4px 10px 8px; container-type: inline-size; }
-.sidebar-actions button { flex: 1 1 0; min-width: 0; padding: 6px 4px; white-space: nowrap; overflow: hidden; }
+.sidebar-actions button { flex: 1 1 0; min-width: 0; padding: 6px 2px; gap: 4px; white-space: nowrap; overflow: hidden; }
+.sidebar-actions .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Barre latérale étroite : les trois boutons ne gardent que leur logo (le nom reste dans la bulle d'aide). */
 @container (max-width: 250px) { .sidebar-actions .lbl { display: none; } }
 .search-row { display: flex; gap: 5px; margin: 0 10px 8px; }
