@@ -615,8 +615,9 @@ function hooked(s, shell) {
 
 // PowerShell : fonction claude définie après le profil de l'utilisateur, qui ajoute le hook de Younesh.
 // Programme d'abord (claude.exe, claude.cmd de npm), puis claude.ps1, que la stratégie d'exécution peut bloquer.
+// Une entrée pipée (Get-Content f | claude -p …) est transmise ; sinon rien, pour que claude garde le terminal.
 // Aucun guillemet double : node-pty les échapperait en \".
-const PS_CLAUDE = "function global:claude { $c = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) + @(Get-Command claude -CommandType ExternalScript -ErrorAction SilentlyContinue) | Select-Object -First 1; if (-not $c) { Write-Error 'claude introuvable'; return }; if ($args -contains '--settings' -or $args -like '--settings=*' -or -not $env:YOUNESH_CLAUDE_SETTINGS) { & $c.Source @args } else { & $c.Source --settings $env:YOUNESH_CLAUDE_SETTINGS @args } }";
+const PS_CLAUDE = "function global:claude { $c = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) + @(Get-Command claude -CommandType ExternalScript -ErrorAction SilentlyContinue) | Select-Object -First 1; if (-not $c) { Write-Error 'claude introuvable'; return }; if ($args -contains '--settings' -or $args -like '--settings=*' -or -not $env:YOUNESH_CLAUDE_SETTINGS) { if ($MyInvocation.ExpectingInput) { $input | & $c.Source @args } else { & $c.Source @args } } else { if ($MyInvocation.ExpectingInput) { $input | & $c.Source --settings $env:YOUNESH_CLAUDE_SETTINGS @args } else { & $c.Source --settings $env:YOUNESH_CLAUDE_SETTINGS @args } } }";
 // cmd : une macro doskey, qui ne s'applique qu'à ce qui est tapé en début de ligne. Pas de .cmd relais :
 // Ctrl+C y ferait demander « Terminer le programme de commandes (O/N) ? ».
 const CMD_CLAUDE = 'doskey claude=claude --settings "%YOUNESH_CLAUDE_SETTINGS%" $*';

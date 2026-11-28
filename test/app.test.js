@@ -324,6 +324,10 @@ test('shellLaunch : PowerShell définit la fonction claude après le profil, san
   assert.match(def, /-CommandType ExternalScript/);
   assert.match(def, /\$args -contains '--settings'/);
   assert.match(def, /--settings \$env:YOUNESH_CLAUDE_SETTINGS @args/);
+  // Entrée pipée transmise seulement quand il y en a une : $input sans condition priverait claude du terminal.
+  assert.equal(def.match(/\$input \| & \$c\.Source/g).length, 2);
+  assert.equal(def.match(/if \(\$MyInvocation\.ExpectingInput\) \{ \$input \|/g).length, 2);
+  assert.doesNotMatch(def, /\$\?/);
   assert.equal(rest.length, 1);
   assert.match(args[3], /9;9;/);
   assert.match(args[3], /; claude --version$/);
