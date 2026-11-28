@@ -215,6 +215,25 @@ test('zsh : le ZDOTDIR de l\'utilisateur est suivi, aussi quand son .zshenv le c
   assert.deepEqual(lines(moved.stdout), ['rc:1', `zdotdir:${mine}`, 'arg:--settings', `arg:${files.hook}`]);
 });
 
+test('zsh : l\'historique reste celui de l\'utilisateur quand /etc/zshrc pose HISTFILE avec ZDOTDIR', { skip: !zshExists && 'pas de zsh' }, (t) => {
+  const { home, files, env } = fakeHome(t);
+  const zenv = { ...env, ...plain(claudeEnv({}, 's1', '/bin/zsh', files)) };
+  const script = 'print -r -- "zdotdir:$HISTFILE"';
+  // /etc/zshrc simulé : HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history, lu quand ZDOTDIR mène encore au dossier de Younesh.
+  const simulated = spawnSync('/bin/zsh', ['-l', '-i', '-c', script], { env: { ...zenv, HISTFILE: path.join(files.zdotdir, '.zsh_history') }, encoding: 'utf8', input: '' });
+  assert.deepEqual(lines(simulated.stdout), [`zdotdir:${path.join(home, '.zsh_history')}`]);
+  // Avec un ZDOTDIR à l'utilisateur, l'historique va dans son dossier, comme sans Younesh.
+  const mine = path.join(home, '.config', 'zsh');
+  const custom = spawnSync('/bin/zsh', ['-l', '-i', '-c', script],
+    { env: { ...env, ...plain(claudeEnv({ ZDOTDIR: mine }, 's1', '/bin/zsh', files)), HISTFILE: path.join(files.zdotdir, '.zsh_history') }, encoding: 'utf8', input: '' });
+  assert.deepEqual(lines(custom.stdout), [`zdotdir:${path.join(mine, '.zsh_history')}`]);
+  // Un HISTFILE choisi ailleurs n'est pas touché.
+  const other = spawnSync('/bin/zsh', ['-i', '-c', script], { env: { ...zenv, HISTFILE: '/ailleurs/histo' }, encoding: 'utf8', input: '' });
+  const etc = fs.existsSync('/etc/zshrc') && /HISTFILE=\$\{ZDOTDIR:-\$HOME\}/.test(fs.readFileSync('/etc/zshrc', 'utf8'));
+  // Le vrai /etc/zshrc d'Apple, s'il le fait, réécrit HISTFILE : il doit finir dans $HOME aussi.
+  assert.deepEqual(lines(other.stdout), [`zdotdir:${etc ? path.join(home, '.zsh_history') : '/ailleurs/histo'}`]);
+});
+
 test('bash : --rcfile charge ~/.bashrc, ou les fichiers de connexion, puis la fonction claude', { skip: !bashExists && 'pas de bash' }, (t) => {
   const { home, files, env } = fakeHome(t);
   write(path.join(home, '.bashrc'), 'export RC_LU=bashrc\n');

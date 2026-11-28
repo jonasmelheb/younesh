@@ -259,7 +259,12 @@ const ZSH_FILES = {
   '.zprofile': ['# Younesh : intégration de shell.', ...zshLoad('.zprofile'), 'ZDOTDIR=$_younesh_zdotdir'],
   '.zshrc': [
     '# Younesh : intégration de shell. Le .zshrc de l\'utilisateur, puis la fonction claude.',
-    ...zshLoad('.zshrc'),
+    '_younesh_zdotdir=$ZDOTDIR',
+    'ZDOTDIR=${YOUNESH_USER_ZDOTDIR:-$HOME}',
+    '# Le /etc/zshrc d\'Apple pose HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history pendant que ZDOTDIR mène ici :',
+    '# l\'historique de l\'utilisateur reste le sien.',
+    '[[ ${HISTFILE:-} == "$_younesh_zdotdir/.zsh_history" ]] && HISTFILE=$ZDOTDIR/.zsh_history',
+    '[[ -f "$ZDOTDIR/.zshrc" ]] && builtin source "$ZDOTDIR/.zshrc"',
     ...POSIX_CLAUDE,
     '# Shell de connexion : .zlogin vient encore après et remettra le dossier de l\'utilisateur.',
     `if [[ -o login ]]; then ZDOTDIR=$_younesh_zdotdir; else ${ZSH_RESTORE}; fi`,
