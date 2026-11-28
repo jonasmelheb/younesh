@@ -262,7 +262,8 @@ function ensureTerminal(s) {
     return true;
   });
   term.parser.registerOscHandler(9, (text) => {
-    if (text.startsWith('9;')) return setLiveCwd(s.id, text.slice(2).replace(/^"|"$/g, '')), true;
+    // L'invite annonce son dossier : le shell a repris la main, Claude ne tourne plus (son titre « ✳ » peut rester).
+    if (text.startsWith('9;')) return setInClaude(s, rt, false), setLiveCwd(s.id, text.slice(2).replace(/^"|"$/g, '')), true;
     if (/^\d+;/.test(text)) return false;
     attention(s.id, text);
     return true;
@@ -281,18 +282,22 @@ function ensureTerminal(s) {
   term.parser.registerOscHandler(99, (text) => (attention(s.id, text.split(';').pop()), true));
   term.onTitleChange((title) => {
     // Claude Code tourne dans ce terminal tant que son titre commence par son symbole (« ✳ … ») ; il le vide en quittant.
-    rt.inClaude = CLAUDE_TITLE.test(title.trim());
-    // Gardé pour le prochain lancement : Claude tournait-il dans ce terminal ? Figé à la fermeture de Younesh.
-    if (s.kind === 'shell' && !!s.claudeLive !== rt.inClaude) {
-      s.claudeLive = rt.inClaude;
-      save();
-    }
+    setInClaude(s, rt, CLAUDE_TITLE.test(title.trim()));
     applyClaudeTitle(s.id, title);
   });
   rt = { term, fit, search, serialize, el, running: false, unread: false, exited: false, busy: false, attention: false };
   runtime.set(s.id, rt);
   new ResizeObserver(() => el.classList.contains('visible') && safeFit(rt)).observe(el);
   return rt;
+}
+
+// Claude tourne-t-il dans ce terminal ? Gardé dans claudeLive pour le prochain lancement, figé à la fermeture de Younesh.
+function setInClaude(s, rt, on) {
+  rt.inClaude = on;
+  if (s?.kind === 'shell' && !!s.claudeLive !== on) {
+    s.claudeLive = on;
+    save();
+  }
 }
 
 // Contenu de la session précédente, réaffiché une seule fois.

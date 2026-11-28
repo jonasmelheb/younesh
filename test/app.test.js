@@ -10,9 +10,9 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 const r = loadRenderer();
 const {
   basename, shortPath, quotePosix, startupCommand, shellLaunch, fuzzy, clipboardFromOsc,
-  apiBilling, claudeTitle, esc, followsCwd, isShortcut, settings, quoteFor, hooked, resumesClaude,
+  apiBilling, claudeTitle, esc, followsCwd, isShortcut, settings, quoteFor, hooked, resumesClaude, setInClaude,
 } = r.pick('basename', 'shortPath', 'quotePosix', 'startupCommand', 'shellLaunch', 'fuzzy', 'clipboardFromOsc',
-  'apiBilling', 'claudeTitle', 'esc', 'followsCwd', 'isShortcut', 'settings', 'quoteFor', 'hooked', 'resumesClaude');
+  'apiBilling', 'claudeTitle', 'esc', 'followsCwd', 'isShortcut', 'settings', 'quoteFor', 'hooked', 'resumesClaude', 'setInClaude');
 const shellArgs = (shell, cmd) => shellLaunch(shell, cmd).args;
 const announceCwd = (shell) => shellLaunch(shell, null, { announce: true });
 
@@ -367,3 +367,19 @@ test('shellLaunch : zsh garde ses arguments et repasse par le ZDOTDIR de Younesh
   assert.deepEqual(b.env, { YOUNESH_BASH_LOGIN: '1' });
   assert.deepEqual(plain(shellLaunch(fish, 'ls', { integrate: true })), { args: ['-l', '-i', '-c', "ls; exec '/opt/homebrew/bin/fish' -l"], env: {} });
 }));
+
+test('setInClaude : claudeLive suit Claude dans un terminal, retombe quand l\'invite revient ou le shell s\'arrête', () => {
+  const s = { kind: 'shell' };
+  const rt = {};
+  setInClaude(s, rt, true);
+  assert.deepEqual([rt.inClaude, s.claudeLive], [true, true]);
+  // Invite revenue (OSC 9;9), shell arrêté ou relancé sans Claude : même appel.
+  setInClaude(s, rt, false);
+  assert.deepEqual([rt.inClaude, s.claudeLive], [false, false]);
+  // Une discussion Claude ne garde rien : elle reprend toujours sa conversation.
+  const c = { kind: 'claude' };
+  setInClaude(c, rt, true);
+  assert.deepEqual([rt.inClaude, c.claudeLive], [true, undefined]);
+  setInClaude(undefined, rt, false);
+  assert.equal(rt.inClaude, false);
+});

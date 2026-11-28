@@ -268,7 +268,7 @@ function launchFor(t, shell, s, found, typed) {
     term.onData((d) => (out += d));
     term.onExit(() => {
       clearTimeout(timer);
-      resolve({ files, out: out.split('\n').map((l) => l.replace(/\r/g, '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')).join('\n') });
+      resolve({ home, files, out: out.split('\n').map((l) => l.replace(/\r/g, '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')).join('\n') });
     });
     setTimeout(() => term.write([...typed, 'exit'].join('\r') + '\r'), 500);
   });
@@ -276,9 +276,12 @@ function launchFor(t, shell, s, found, typed) {
 
 test('de bout en bout, zsh : Claude reprend avec le hook, et le shell relancé garde la fonction', { skip: !zshExists && 'pas de zsh' }, async (t) => {
   const zsh = { id: 'zsh', path: '/bin/zsh', args: ['-l'], family: 'posix' };
-  const { files, out } = await launchFor(t, zsh, { kind: 'shell', claudeLive: true }, { id: ID, exists: true },
+  const { home, files, out } = await launchFor(t, zsh, { kind: 'shell', claudeLive: true }, { id: ID, exists: true },
     ['print -r -- "type:$(whence -w claude)"', 'print -r -- "rc:$RC_LU"']);
   assert.deepEqual(lines(out), ['arg:--settings', `arg:${files.hook}`, 'arg:--resume', `arg:${ID}`, 'type:claude: function', 'rc:1']);
+  // Le shell relancé annonce son dossier à chaque invite (OSC 9;9) : Younesh sait que Claude ne tourne plus.
+  assert.ok(out.includes(`\x1b]9;9;${home}\x1b\\`), out);
+  assert.ok(out.indexOf('\x1b]9;9;') > out.indexOf(`arg:${ID}`), 'annonce après la sortie de claude');
 });
 
 test('de bout en bout, bash : nouvelle discussion Claude avec le hook, et le shell relancé garde la fonction', { skip: !bashExists && 'pas de bash' }, async (t) => {
