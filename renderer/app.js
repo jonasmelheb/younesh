@@ -1388,6 +1388,8 @@ function openModal(html, onReady) {
   const modal = $('#modal');
   modal.classList.remove('wide');
   modal.innerHTML = html;
+  // #modal défile quand la fenêtre est trop haute : une fenêtre ouverte depuis une autre repart du haut.
+  modal.scrollTop = 0;
   $('#modal-backdrop').hidden = false;
   onReady(modal);
   if (!modal.contains(document.activeElement)) modal.querySelector('input, select')?.focus();
