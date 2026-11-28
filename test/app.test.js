@@ -161,3 +161,24 @@ test('settings complète les réglages enregistrés par les valeurs par défaut'
   assert.match(st.fontFamily, /Cascadia/);
   r.run('state.settings = {}', 'settings');
 });
+
+test('keepsBuffer : shells et SSH gardés, jamais une discussion d\'aide', () => {
+  const { keepsBuffer } = r.pick('keepsBuffer');
+  assert.equal(keepsBuffer({ kind: 'shell' }), true);
+  assert.equal(keepsBuffer({ kind: 'ssh' }), true);
+  assert.equal(keepsBuffer({ kind: 'shell', helper: 'Préparation du poste (sbx)' }), false);
+  assert.equal(keepsBuffer({ kind: 'claude' }), false);
+  assert.equal(keepsBuffer(undefined), false);
+});
+
+test('collectBuffers n\'enregistre pas une discussion d\'aide et oublie ce qu\'une ancienne version en avait gardé', () => {
+  const box = loadRenderer();
+  box.run(`state.closed = [{ id: 'aide-fermee', kind: 'shell', helper: 'Installation · demo' }];
+    state.sessions = [{ id: 'shell', kind: 'shell' }, { id: 'aide', kind: 'shell', helper: 'Préparation du poste (sbx)' }]`, 'etat');
+  box.set('savedBuffers', { aide: 'sbx secret … --value jeton-en-clair', 'aide-fermee': 'jeton-en-clair' });
+  const { runtime, collectBuffers } = box.pick('runtime', 'collectBuffers');
+  const rt = (text) => ({ serialize: { serialize: () => text } });
+  runtime.set('shell', rt('ls'));
+  runtime.set('aide', rt('sbx secret … --value jeton-en-clair'));
+  assert.deepEqual(plain(collectBuffers()), { shell: 'ls' });
+});

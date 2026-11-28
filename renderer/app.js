@@ -13,6 +13,7 @@ const CLAUDE_QUIET_MS = 3000;
 let saveTimer = null;
 let branches = {}; // dossier -> branche git
 let savedBuffers = {}; // id -> contenu du terminal à la fermeture précédente
+const secretEnvs = new Map(); // id -> { NOM: valeur } pour le prochain lancement du shell, en mémoire seulement
 let split = null; // { left, right } quand deux discussions sont côte à côte
 const RESTORE_LINES = 1000;
 let search = '';
@@ -197,8 +198,10 @@ function ensureTerminal(s) {
   term.open(el);
   if (st.gpu) enableGpu(term);
   if (savedBuffers[s.id]) {
-    term.write(savedBuffers[s.id]);
-    term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
+    if (keepsBuffer(s)) {
+      term.write(savedBuffers[s.id]);
+      term.write('\r\n\x1b[2m──── session précédente ────\x1b[0m\r\n');
+    }
     delete savedBuffers[s.id];
   }
   // Un fichier ou dossier glissé dans le terminal y colle son chemin.
@@ -512,9 +515,11 @@ function collectBuffers() {
   const out = { ...savedBuffers };
   for (const [id, rt] of runtime) {
     const s = sessionById(id);
-    if (s?.kind === 'shell' || s?.kind === 'ssh') out[id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
+    if (keepsBuffer(s)) out[id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
   }
-  for (const id of Object.keys(out)) if (!sessionById(id) && !state.closed.some((c) => c.id === id)) delete out[id];
+  // Une discussion d'aide (préparation du poste, installation) n'est jamais gardée, ni ce qu'une version
+  // précédente en avait gardé : une commande avec un secret y était tapée en clair.
+  for (const id of Object.keys(out)) if (!keepsBuffer(sessionById(id) || state.closed.find((c) => c.id === id))) delete out[id];
   return out;
 }
 
@@ -568,9 +573,12 @@ async function startSession(s) {
   rt.running = true;
   rt.exited = false;
   updateDot(s.id);
+  // Les secrets d'une étape vont dans l'environnement du shell, une seule fois : jamais tapés ni enregistrés.
+  const env = { ...run.env, ...secretEnvs.get(s.id) };
+  secretEnvs.delete(s.id);
   try {
     // sandbox : sous Windows, main.js surveille les git bloqués tant que ce terminal tourne.
-    await api.spawn({ id: s.id, ...run, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
+    await api.spawn({ id: s.id, ...run, env, cols: rt.term.cols, rows: rt.term.rows, sandbox: s.kind === 'sandbox' });
     if (s.kind === 'sandbox' && s.sbx) sbxShowLoading(rt, s.sbx.created ? 'Démarrage de la sandbox' : 'Création de la sandbox');
     if (s.kind === 'claude' && !s.claudeStarted) {
       s.claudeStarted = true;
@@ -813,8 +821,13 @@ function closeSession(id, force) {
 
 const CLOSED_MAX = 10;
 
+// Contenu gardé d'une session à l'autre : shells et SSH, sauf les discussions d'aide de Younesh.
+function keepsBuffer(s) {
+  return (s?.kind === 'shell' || s?.kind === 'ssh') && !s.helper;
+}
+
 function rememberClosed(s, rt) {
-  if (rt && settings().restore && (s.kind === 'shell' || s.kind === 'ssh')) savedBuffers[s.id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
+  if (rt && settings().restore && keepsBuffer(s)) savedBuffers[s.id] = rt.serialize.serialize({ scrollback: RESTORE_LINES });
   state.closed.push(s);
   for (const old of state.closed.splice(0, Math.max(0, state.closed.length - CLOSED_MAX))) delete savedBuffers[old.id];
 }

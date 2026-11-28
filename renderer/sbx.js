@@ -140,13 +140,26 @@ function sbxWatchGitRemote(s, rt, data) {
 
 // Discussion d'appoint (préparation du poste, installation…) : réutilisée si elle existe déjà.
 // La commande est tapée sans Entrée quand il faut attendre que la sandbox soit prête.
-function sbxHelper(name, cwd, folderId, text, enter) {
+// secrets : { NOM: valeur } des {secret:NOM} de text. Le shell est (re)lancé avec ces variables, et la commande
+// tapée ne contient que leur nom : la valeur n'est jamais affichée, ni gardée dans l'historique du shell.
+function sbxHelper(name, cwd, folderId, text, enter, secrets) {
   let h = state.sessions.find((x) => x.helper === name);
   if (!h) {
     h = createSession({ kind: 'shell', name, cwd, folderId });
     h.helper = name;
   }
   const rt = runtime.get(h.id);
+  if (secrets && Object.keys(secrets).length) {
+    const shell = shells.find((x) => x.id === h.shell) || shells[0];
+    const wslenv = shell?.id === 'wsl' ? { WSLENV: Object.keys(secrets).map((n) => `${n}/u`).join(':') } : {};
+    const started = rt?.running || rt?.exited;
+    h.prefill = { text: sbxSecretCommand(text, shell), enter };
+    secretEnvs.set(h.id, { ...secrets, ...wslenv });
+    activate(h.id);
+    if (started) startSession(h);
+    save();
+    return h;
+  }
   if (rt?.running) {
     activate(h.id);
     api.write(h.id, text + (enter ? '\r' : ''));
@@ -451,21 +464,37 @@ function openSbxSetup() {
     }));
     modal.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => {
       const step = cfg.setup[Number(b.dataset.run)];
-      const cmd = await askSecrets(step.cmd);
-      if (cmd == null) return;
+      const secrets = await askSecrets(step.cmd);
+      if (secrets == null) return;
       const box = modal.querySelector(`[data-done="${CSS.escape(step.id)}"]`);
       box.checked = true;
       box.dispatchEvent(new Event('change'));
-      sbxHelper('Préparation du poste (sbx)', info.home, null, cmd, true);
+      sbxHelper('Préparation du poste (sbx)', info.home, null, step.cmd, true, secrets);
       b.textContent = 'Relancer';
     }));
   });
 }
 
+const secretNames = (cmd) => [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
+
+// La commande tapée dans le shell : chaque {secret:NOM} (guillemets autour compris) devient la variable NOM
+// du shell, effacée juste après la commande.
+function sbxSecretCommand(cmd, shell) {
+  const names = secretNames(cmd);
+  if (!names.length) return cmd;
+  const family = shell?.family;
+  const ref = family === 'powershell' ? (n) => `$env:${n}` : family === 'cmd' ? (n) => `%${n}%` : (n) => `"$${n}"`;
+  const body = cmd.replace(/(['"]?)\{secret:(\w+)\}\1/g, (_m, _q, n) => ref(n));
+  if (family === 'powershell') return `${body}; ${names.map((n) => `Remove-Item Env:${n}`).join('; ')}`;
+  if (family === 'cmd') return `${body} & ${names.map((n) => `set "${n}="`).join(' & ')}`;
+  return `${body}; unset ${names.join(' ')}`;
+}
+
 // Demande chaque {secret:NOM} dans une petite fenêtre par-dessus, sans rien enregistrer.
+// Rend { NOM: valeur } ({} sans secret), ou null si l'utilisateur annule.
 function askSecrets(cmd) {
-  const names = [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
-  if (!names.length) return Promise.resolve(cmd);
+  const names = secretNames(cmd);
+  if (!names.length) return Promise.resolve({});
   return new Promise((resolve) => {
     const layer = document.createElement('div');
     layer.className = 'secret-layer';
@@ -481,7 +510,7 @@ function askSecrets(cmd) {
     form.addEventListener('keydown', (e) => e.key === 'Escape' && (e.stopPropagation(), finish(null)));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      finish(cmd.replace(/\{secret:(\w+)\}/g, (_m, n) => form[n].value));
+      finish(Object.fromEntries(names.map((n) => [n, form[n].value])));
     });
   });
 }

@@ -27,9 +27,30 @@ test('sbxFill ne touche pas à {secret:NOM}, demandé plus tard', () => {
   assert.equal(sbxFill('login {secret:TOKEN} {projet}', { projet: 'p', secret: 'x' }), 'login {secret:TOKEN} p');
 });
 
-test('askSecrets rend la commande telle quelle sans {secret:…}', async () => {
+test('askSecrets ne demande rien sans {secret:…}', async () => {
   const { askSecrets } = setup();
-  assert.equal(await askSecrets('sbx login'), 'sbx login');
+  assert.deepEqual(plain(await askSecrets('sbx login')), {});
+});
+
+test('sbxSecretCommand : la commande tapée nomme la variable, jamais la valeur, puis l\'efface', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  const cmd = 'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value {secret:GITLAB_TOKEN}';
+  assert.equal(sbxSecretCommand(cmd, { family: 'powershell' }),
+    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value $env:GITLAB_TOKEN; Remove-Item Env:GITLAB_TOKEN');
+  assert.equal(sbxSecretCommand(cmd, { family: 'cmd' }),
+    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value %GITLAB_TOKEN% & set "GITLAB_TOKEN="');
+  assert.equal(sbxSecretCommand(cmd, { family: 'posix' }),
+    'sbx secret set-custom --host git.example.com --env GITLAB_TOKEN --value "$GITLAB_TOKEN"; unset GITLAB_TOKEN');
+});
+
+test('sbxSecretCommand : guillemets autour du secret retirés, plusieurs secrets, commande sans secret intacte', () => {
+  const { r } = setup();
+  const { sbxSecretCommand } = r.pick('sbxSecretCommand');
+  assert.equal(sbxSecretCommand('login \'{secret:A}\' "{secret:B}" {secret:A}', { family: 'powershell' }),
+    'login $env:A $env:B $env:A; Remove-Item Env:A; Remove-Item Env:B');
+  assert.equal(sbxSecretCommand('login --user={secret:U}', { family: 'posix' }), 'login --user="$U"; unset U');
+  assert.equal(sbxSecretCommand('sbx login', { family: 'powershell' }), 'sbx login');
 });
 
 test('sbxSlug donne un nom de sandbox sans accents ni caractères spéciaux', () => {
@@ -173,4 +194,21 @@ test('validateSbx valide un JSON importé', () => {
   const { validateSbx } = setup();
   const text = '{"cli":{"create":"c","open":"o","exec":"e {script}","remove":"r"},"setup":[{"id":"v","label":"V","cmd":"sbx version"}],"installs":[{"id":"i","label":"I","script":"ls"}]}';
   assert.equal(validateSbx(JSON.parse(text)), null);
+});
+
+test('sbxHelper avec un secret : relance le shell avec la variable, ne tape que son nom', () => {
+  const { r } = setup();
+  const calls = [];
+  r.run(`shells = [{ id: 'powershell', family: 'powershell' }];
+    state.sessions = [{ id: 'h1', kind: 'shell', helper: 'Préparation du poste (sbx)', shell: 'powershell' }];
+    runtime.set('h1', { running: true });`, 'etat');
+  r.set('activate', (id) => calls.push(`activate ${id}`));
+  r.set('startSession', (s) => calls.push(`start ${s.id}`));
+  r.set('save', () => {});
+  const { sbxHelper, secretEnvs } = r.pick('sbxHelper', 'secretEnvs');
+  const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx login --token {secret:TOKEN}', true, { TOKEN: 'jeton-en-clair' });
+  assert.equal(h.prefill.text, 'sbx login --token $env:TOKEN; Remove-Item Env:TOKEN');
+  assert.doesNotMatch(JSON.stringify(r.run('state', 'lire')), /jeton-en-clair/);
+  assert.deepEqual(plain(secretEnvs.get('h1')), { TOKEN: 'jeton-en-clair' });
+  assert.deepEqual(calls, ['activate h1', 'start h1']);
 });
