@@ -120,6 +120,8 @@ async function init() {
     if (!rt) return;
     rt.running = false;
     rt.exited = true;
+    // Le shell s'est arrêté : Claude avec lui.
+    setInClaude(sessionById(id), rt, false);
     sbxHideLoading(rt);
     showExitBar(id, code);
     updateDot(id);
@@ -682,8 +684,13 @@ async function startSession(s) {
     save();
   }
   // Claude qui reprend redessine sa conversation : l'ancien contenu du terminal ferait doublon.
-  if (resumesClaude(s, found)) delete savedBuffers[s.id];
-  else restoreBuffer(s, rt.term);
+  if (resumesClaude(s, found)) {
+    delete savedBuffers[s.id];
+  } else {
+    restoreBuffer(s, rt.term);
+    // Terminal relancé sans Claude.
+    setInClaude(s, rt, false);
+  }
   // Une connexion SSH lance ssh sans shell autour : quand elle se ferme, la barre propose de se reconnecter.
   const run = s.kind === 'ssh' ? { program: 'ssh', args: sshArgs(s.ssh), cwd: info.home }
     : { shellPath: shell.path, cwd: s.cwd, ...shellLaunch(shell, startupCommand(s, shell, hasGit, found), { announce: followsCwd(s), integrate }) };
