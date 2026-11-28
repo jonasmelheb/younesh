@@ -260,6 +260,36 @@ test('sbxSecretCommand : guillemets échappés dans un texte entre guillemets', 
     'try { echo "a `" b $env:T" } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
 });
 
+test('sbxSecretCommand : \\ (bash) et ` (PowerShell) échappent aussi hors guillemets, jamais entre apostrophes', () => {
+  const { r } = setup();
+  const { sbxSecretCommand, sbxSecretProblem } = r.pick('sbxSecretCommand', 'sbxSecretProblem');
+  // bash : 'it'\''s …' reste un seul texte entre apostrophes, le secret n'y serait pas remplacé.
+  const bash = "echo 'it'\\''s {secret:T}'";
+  assert.match(sbxSecretProblem(bash, '\\'), /entre apostrophes/);
+  assert.match(sbxSecretProblem(bash), /entre apostrophes/);
+  assert.throws(() => sbxSecretCommand(bash, { family: 'posix' }), /entre apostrophes/);
+  // PowerShell : `' est une apostrophe écrite, '{secret:T}' est le secret seul entre apostrophes, retirées.
+  const pwsh = "echo `' '{secret:T}'";
+  assert.equal(sbxSecretProblem(pwsh), null);
+  assert.equal(sbxSecretCommand(pwsh, { family: 'powershell' }), "try { echo `' $env:T } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }");
+  // Hors guillemets, \" et `" ne commencent pas un texte entre guillemets.
+  assert.equal(sbxSecretCommand('echo \\" {secret:T}', { family: 'posix' }), 'echo \\" "$T"; unset T');
+  assert.equal(sbxSecretCommand('echo `" {secret:T}', { family: 'powershell' }), 'try { echo `" $env:T } finally { Remove-Item Env:T -ErrorAction SilentlyContinue }');
+  // Entre apostrophes, \ n'échappe rien en bash : 'a\' ferme bien le texte, le secret qui suit est seul.
+  assert.equal(sbxSecretCommand("echo 'a\\' {secret:T}", { family: 'posix' }), "echo 'a\\' \"$T\"; unset T");
+});
+
+test('sbxSecretProblem sans shell connu refuse dès qu\'une lecture des échappements voit des apostrophes', () => {
+  const { r } = setup();
+  const { sbxSecretProblem, validateSbx } = r.pick('sbxSecretProblem', 'validateSbx');
+  const bash = "echo 'it'\\''s {secret:T}'";
+  // Lu sans échappement (cmd), le secret paraît seul : c'est la lecture bash qui le refuse.
+  assert.equal(sbxSecretProblem(bash, null), null);
+  assert.match(sbxSecretProblem(bash), /entre apostrophes/);
+  const cfg = { cli: { create: 'c', open: 'o', exec: 'x {script}', remove: 'r' }, setup: [{ id: 's', label: 'S', cmd: bash }], installs: [] };
+  assert.match(validateSbx(cfg), /^Étape « S » : \{secret:T\} est entre apostrophes/);
+});
+
 test('sbxSecretCommand refuse un secret au milieu d\'un texte entre apostrophes, au lieu d\'envoyer « $env:T »', () => {
   const { r } = setup();
   const { sbxSecretCommand, sbxSecretProblem } = r.pick('sbxSecretCommand', 'sbxSecretProblem');
@@ -312,4 +342,41 @@ test('sbxHelper réutilise un shell propre sans le relancer', () => {
   const h = sbxHelper('Préparation du poste (sbx)', 'C:\\Users\\moi', null, 'sbx version', true, {});
   assert.equal(h.prefill, undefined);
   assert.deepEqual(calls, ['activate h1']);
+});
+
+// runSetupStep avec des faux : ce qui est demandé, tapé, coché et affiché.
+function setupStep(helper) {
+  const { r } = setup();
+  const seen = { asked: 0, done: [], toasts: [] };
+  r.set('askSecrets', async () => (seen.asked++, { T: 'jeton' }));
+  r.set('sbxHelper', helper);
+  r.set('toast', (m) => seen.toasts.push(m));
+  const { runSetupStep } = r.pick('runSetupStep');
+  return { seen, run: (step) => runSetupStep(step, (id) => seen.done.push(id)) };
+}
+
+test('runSetupStep refuse avant de demander le secret, sans cocher l\'étape', async () => {
+  const { seen, run } = setupStep(() => assert.fail('sbxHelper ne doit pas être appelé'));
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: "echo 'it'\\''s {secret:T}'" }), false);
+  assert.equal(seen.asked, 0);
+  assert.deepEqual(seen.done, []);
+  assert.match(seen.toasts[0], /^Étape « Jeton » : \{secret:T\} est entre apostrophes/);
+});
+
+test('runSetupStep : si sbxHelper échoue, un toast le dit et l\'étape n\'est pas cochée', async () => {
+  const { seen, run } = setupStep(() => { throw new Error('{secret:T} est entre apostrophes'); });
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: 'sbx login --token {secret:T}' }), false);
+  assert.equal(seen.asked, 1);
+  assert.deepEqual(seen.done, []);
+  assert.deepEqual(seen.toasts, ['Étape « Jeton » : {secret:T} est entre apostrophes']);
+});
+
+test('runSetupStep coche l\'étape une fois lancée', async () => {
+  const calls = [];
+  const { seen, run } = setupStep((...args) => calls.push(args));
+  assert.equal(await run({ id: 'gl', label: 'Jeton', cmd: 'sbx login --token {secret:T}' }), true);
+  assert.deepEqual(seen.done, ['gl']);
+  assert.deepEqual(seen.toasts, []);
+  assert.equal(calls[0][3], 'sbx login --token {secret:T}');
+  assert.deepEqual(plain(calls[0][5]), { T: 'jeton' });
 });

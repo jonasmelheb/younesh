@@ -497,26 +497,39 @@ async function openSbxSetup() {
         : 'Une fenêtre PowerShell administrateur est ouverte : suis-la jusqu\'au bout.');
     }));
     modal.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => {
-      const step = cfg.setup[Number(b.dataset.run)];
-      // Une configuration enregistrée avant ce contrôle peut encore avoir un {secret:…} entre apostrophes.
-      const problem = sbxSecretProblem(step.cmd);
-      if (problem) return toast(`Étape « ${step.label} » : ${problem}`);
-      const secrets = await askSecrets(step.cmd);
-      if (secrets == null) return;
-      markDone(step.id);
-      // Après une installation en administrateur, un shell neuf relit le Path : sbx y est trouvé.
-      sbxHelper('Préparation du poste (sbx)', info.home, null, step.cmd, true, secrets, sbxPathChanged);
-      sbxPathChanged = false;
-      b.textContent = 'Relancer';
+      if (await runSetupStep(cfg.setup[Number(b.dataset.run)], markDone)) b.textContent = 'Relancer';
     }));
   });
+}
+
+// Lance une étape de « Préparer le poste » et rend true si elle est partie. Sinon, un toast dit pourquoi
+// et l'étape n'est pas cochée.
+async function runSetupStep(step, markDone) {
+  // Une configuration enregistrée avant ce contrôle peut encore avoir un {secret:…} entre apostrophes.
+  const problem = sbxSecretProblem(step.cmd);
+  if (problem) {
+    toast(`Étape « ${step.label} » : ${problem}`);
+    return false;
+  }
+  const secrets = await askSecrets(step.cmd);
+  if (secrets == null) return false;
+  try {
+    // Après une installation en administrateur, un shell neuf relit le Path : sbx y est trouvé.
+    sbxHelper('Préparation du poste (sbx)', info.home, null, step.cmd, true, secrets, sbxPathChanged);
+  } catch (err) {
+    toast(`Étape « ${step.label} » : ${err.message}`);
+    return false;
+  }
+  sbxPathChanged = false;
+  markDone(step.id);
+  return true;
 }
 
 const secretNames = (cmd) => [...new Set([...cmd.matchAll(/\{secret:(\w+)\}/g)].map((m) => m[1]))];
 
 // Chaque {secret:NOM} de cmd et ce qui l'entoure : « seul » (rien autour, ou seul entre guillemets ou apostrophes,
 // qui sont alors retirés), « guillemets » (dans un texte entre "…") ou « apostrophes » (dans un texte entre '…').
-// esc : le caractère d'échappement des guillemets dans un texte entre "…" (\ pour bash, ` pour PowerShell).
+// esc : le caractère d'échappement du shell (\ pour bash, ` pour PowerShell), hors apostrophes : entre '…', il ne compte pas.
 function secretSpots(cmd, esc) {
   const spots = [];
   let quote = null;
@@ -538,7 +551,7 @@ function secretSpots(cmd, esc) {
       continue;
     }
     const c = cmd[i];
-    if (quote === '"' && esc && c === esc) i++;
+    if (quote !== "'" && esc && c === esc) i++;
     else if (quote ? c === quote : c === '"' || c === "'") {
       quote = quote ? null : c;
       opened = i;
@@ -548,8 +561,11 @@ function secretSpots(cmd, esc) {
 }
 
 // Entre apostrophes, aucun shell ne remplace la variable : le texte « $env:NOM » partirait à la place du secret.
+// Sans esc (configuration, étape pas encore lancée), le shell n'est pas connu : refusé dès qu'une des trois lectures
+// des échappements (aucun pour cmd, \ pour bash, ` pour PowerShell) voit des apostrophes. esc null : cmd.
 function sbxSecretProblem(cmd, esc) {
-  const spot = secretSpots(cmd, esc).find((s) => s.around === 'apostrophes');
+  const reads = esc === undefined ? [null, '\\', '`'] : [esc];
+  const spot = reads.flatMap((e) => secretSpots(cmd, e)).find((s) => s.around === 'apostrophes');
   return spot
     ? `{secret:${spot.name}} est entre apostrophes ('…') : le shell ne le remplacerait pas par le secret. Mets-le entre guillemets ("…"), ou seul.`
     : null;
