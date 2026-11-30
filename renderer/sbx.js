@@ -486,7 +486,8 @@ function openSbxCommands(s) {
     <section class="sbx-section" id="sbx-secret">
       <div class="setup-title">Secret</div>
       <div class="field"><div class="row"><select name="service">${services}</select><button type="button" class="sbx-secret">Définir pour cette sandbox</button></div>
-        <small>La commande s'ouvre dans la discussion « Commandes sbx · ${esc(projet)} » : tu y tapes la valeur, demandée par sbx. Younesh ne la garde pas.</small></div>
+        <small>La commande s'ouvre dans la discussion « Commandes sbx · ${esc(projet)} » : tu y tapes la valeur, demandée par sbx. Younesh ne la garde pas.</small>
+        <small>Tape la valeur seulement quand sbx la demande.</small></div>
     </section>
     <section class="sbx-section" id="sbx-other">
       <div class="setup-title">Autres</div>
