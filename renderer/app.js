@@ -230,7 +230,9 @@ function ensureTerminal(s) {
     e.stopPropagation();
     closePane(s.id);
   });
-  el.addEventListener('mousedown', () => panes.includes(s.id) && state.activeId !== s.id && activate(s.id));
+  // Un clic dans le terminal active le panneau. Pas dans son en-tête : le ✕ d'un panneau inactif l'activerait avant
+  // de le fermer, et c'est un voisin qui deviendrait actif au lieu du panneau qui l'était.
+  el.addEventListener('mousedown', (e) => !e.target.closest('.pane-head') && panes.includes(s.id) && state.activeId !== s.id && activate(s.id));
   $('#terminals').appendChild(el);
   term.open(el);
   if (st.gpu) enableGpu(term);
