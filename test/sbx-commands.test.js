@@ -145,6 +145,17 @@ test('sbxParsePolicies lit la réponse de sbx v0.54.1 : portée, type, règles a
   assert.equal(network[0].detail, 'net:connect:tcp');
 });
 
+// Règles exactes relevées sur le PC (sbx v0.54.1) : le type est dans « resource_type », pas dans « type ».
+test('sbxParsePolicies lit « resource_type » : les règles fichiers ne sont pas des règles réseau', () => {
+  const rules = plain(sbxParsePolicies(JSON.stringify({ rules: [
+    { id: 'default-fs-read-allow-all', name: 'default-fs-read-allow-all', policy_id: 'local-policy', scope: 'global', applies_to: 'all', resource_type: 'filesystem:read', decision: 'allow', resources: ['**'], origin: 'local', layer: 'local', status: 'active', editable: false, provenance: { created_via: 'default' }, actions: ['fs:mount:read'] },
+    { id: 'default-fs-write-allow-all', scope: 'global', applies_to: 'all', resource_type: 'filesystem:write', decision: 'allow', resources: ['**'], provenance: { created_via: 'default' } },
+    { id: '3f2a6c1e-8d4b-4c2a-9e1f-0a1b2c3d4e5f', scope: 'sandbox:demo', resource_type: 'network', decision: 'allow', resources: ['api.example.com'], provenance: { created_via: 'added' } },
+  ] }), 'demo'));
+  assert.deepEqual(rules.map((r) => r.type), ['filesystem:read', 'filesystem:write', 'network']);
+  assert.deepEqual(rules.filter(lib.sbxNetworkRule).map((r) => r.id), ['3f2a6c1e-8d4b-4c2a-9e1f-0a1b2c3d4e5f']);
+});
+
 test('une règle default-… ou kit:… ne se retire jamais, même marquée « added »', () => {
   const rules = plain(sbxParsePolicies(JSON.stringify({ rules: [
     { id: 'default-x', scope: 'global', type: 'network', decision: 'allow', resources: ['a.example.com'], provenance: { created_via: 'added' } },

@@ -211,7 +211,8 @@ function sbxRule(x, projet) {
   if (!resources.length && !id) return null;
   const decision = sbxPick(x, ['decision', 'effect', 'verdict', 'action', 'access']).toLowerCase();
   const scope = sbxPick(x, ['scope', 'sandbox', 'level']);
-  const type = sbxPick(x, ['type', 'kind', 'rule_type', 'ruleType']).toLowerCase();
+  // sbx 0.54 écrit « resource_type » (network, filesystem:read, filesystem:write).
+  const type = sbxPick(x, ['resource_type', 'resourceType', 'type', 'kind', 'rule_type', 'ruleType']).toLowerCase();
   const provenance = x.provenance && typeof x.provenance === 'object' ? x.provenance : {};
   const createdVia = (sbxPick(provenance, ['created_via', 'createdVia']) || sbxPick(x, ['created_via', 'createdVia'])).toLowerCase();
   const detail = [sbxPick(x, ['actions', 'methods', 'method']), sbxPick(x, ['path', 'paths']), sbxPick(x, ['protocol', 'protocols'])].filter(Boolean).join(' · ');
