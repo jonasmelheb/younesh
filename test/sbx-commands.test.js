@@ -133,7 +133,7 @@ const SBX_054 = JSON.stringify({
 });
 
 test('sbxParsePolicies lit la réponse de sbx v0.54.1 : portée, type, règles ajoutées à la main', () => {
-  const rules = plain(sbxParsePolicies(SBX_054));
+  const rules = plain(sbxParsePolicies(SBX_054, 'demo'));
   assert.equal(rules.length, 6);
   const network = rules.filter(lib.sbxNetworkRule);
   assert.deepEqual(network.map((r) => r.id), ['default-ai-services', 'default-deny-all', 'kit:demo', '3f2a6c1e-8d4b-4c2a-9e1f-0a1b2c3d4e5f', '9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e']);
@@ -150,14 +150,33 @@ test('une règle default-… ou kit:… ne se retire jamais, même marquée « a
     { id: 'default-x', scope: 'global', type: 'network', decision: 'allow', resources: ['a.example.com'], provenance: { created_via: 'added' } },
     { id: 'kit:demo', scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['b.example.com'], provenance: { created_via: 'added' } },
     { id: 'u1', scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['c.example.com'] },
-  ] })));
+  ] }), 'demo'));
   assert.deepEqual(rules.map((r) => r.removable), [false, false, false]);
   // Ajoutée à la main mais sans id utilisable : pas de « Retirer » (le retrait se fait par id).
   const noId = plain(sbxParsePolicies(JSON.stringify({ rules: [
     { scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['d.example.com'], provenance: { created_via: 'added' } },
     { id: '-x', scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['e.example.com'], provenance: { created_via: 'added' } },
-  ] })));
+  ] }), 'demo'));
   assert.deepEqual(noId.map((r) => r.removable), [false, false]);
+});
+
+test('une règle d\'une autre sandbox n\'est jamais retirable ; sans portée, c\'est celle de la sandbox demandée', () => {
+  const added = { type: 'network', decision: 'allow', provenance: { created_via: 'added' } };
+  const rules = plain(sbxParsePolicies(JSON.stringify({ rules: [
+    { ...added, id: '11111111-1111-4111-8111-111111111111', scope: 'sandbox:autre', resources: ['a.example.com'] },
+    { ...added, id: '22222222-2222-4222-8222-222222222222', resources: ['b.example.com'] },
+    { ...added, id: '33333333-3333-4333-8333-333333333333', scope: 'sandbox:Demo', resources: ['c.example.com'] },
+    { ...added, id: '44444444-4444-4444-8444-444444444444', scope: 'global', resources: ['d.example.com'] },
+  ] }), 'demo'));
+  assert.deepEqual(rules.map((r) => [r.resource, r.global, r.other, r.removable]), [
+    ['a.example.com', false, true, false],
+    ['b.example.com', false, false, true],
+    ['c.example.com', false, false, true],
+    ['d.example.com', true, false, true],
+  ]);
+  // Sans sandbox demandée, seule une règle globale ou sans portée peut être retirée.
+  const unknown = plain(sbxParsePolicies(JSON.stringify({ rules: [{ ...added, id: 'u-1', scope: 'sandbox:demo', resources: ['e.example.com'] }] })));
+  assert.deepEqual(unknown.map((r) => [r.other, r.removable]), [[true, false]]);
 });
 
 test('sbxParsePolicies lit une liste emballée dans un objet', () => {

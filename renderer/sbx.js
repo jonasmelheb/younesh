@@ -526,12 +526,12 @@ function openSbxCommands(s) {
       const rows = net.querySelector('.sbx-rows');
       rows.innerHTML = '<small>Lecture des règles (sbx policy ls)…</small>';
       const json = await api.sbxRun({ action: 'policy-ls', projet });
-      let rules = json.ok ? sbxParsePolicies(json.stdout) : null;
+      let rules = json.ok ? sbxParsePolicies(json.stdout, projet) : null;
       let raw = null;
       if (!rules) {
         // Format inconnu : le tableau détaillé, lu s'il se laisse lire, sinon affiché tel quel.
         raw = await api.sbxRun({ action: 'policy-ls-wide', projet });
-        rules = raw.ok ? sbxParsePolicies(raw.stdout) : null;
+        rules = raw.ok ? sbxParsePolicies(raw.stdout, projet) : null;
       }
       if (!rows.isConnected) return;
       if (rules) {
@@ -556,7 +556,8 @@ function openSbxCommands(s) {
         if (res) loadRules();
       });
     };
-    // Un groupe de règles. « Retirer » seulement pour celles ajoutées à la main, par adresse et avec leur portée.
+    // Un groupe de règles. « Retirer » seulement pour celles ajoutées à la main, par leur id, avec leur portée
+    // (--sandbox <projet>, ou rien pour une règle globale). Jamais pour une règle d'une autre sandbox.
     const sbxRuleGroup = (title, rules, empty, open) => {
       const group = document.createElement('details');
       group.className = 'sbx-group';
@@ -569,7 +570,7 @@ function openSbxCommands(s) {
         const word = /deny|block/.test(r.decision) ? 'Bloqué' : /allow/.test(r.decision) ? 'Autorisé' : r.decision;
         row.innerHTML = `${word ? `<span class="sbx-tag ${word === 'Bloqué' ? 'deny' : 'allow'}">${esc(word)}</span>` : ''}<span class="info"><span class="name"></span><span class="sub"></span></span>`;
         row.querySelector('.name').textContent = r.resource || r.id;
-        const sub = [r.removable ? 'ajoutée à la main' : r.id, r.detail].filter(Boolean).join(' · ');
+        const sub = [r.other && `portée ${r.scope}`, r.removable ? 'ajoutée à la main' : r.id, r.detail].filter(Boolean).join(' · ');
         if (sub) row.querySelector('.sub').textContent = sub;
         else row.querySelector('.sub').remove();
         if (r.removable) {

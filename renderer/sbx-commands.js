@@ -200,8 +200,10 @@ function sbxList(data, keys) {
 const SBX_GLOBAL_SCOPE = /^(global|all|\*)$/i;
 const sbxWords = (v) => (Array.isArray(v) ? v.map(sbxText).filter(Boolean) : sbxText(v).split(/\s*,\s*/).filter(Boolean));
 
-function sbxRule(x) {
-  if (typeof x === 'string') return x.trim() ? sbxRule({ resources: [x.trim()] }) : null;
+// projet : la sandbox dont on a demandé les règles. Une règle d'une autre sandbox (portée sandbox:<autre>) n'est
+// jamais retirable d'ici : elle partirait avec --sandbox <projet>, la mauvaise portée.
+function sbxRule(x, projet) {
+  if (typeof x === 'string') return x.trim() ? sbxRule({ resources: [x.trim()] }, projet) : null;
   if (!x || typeof x !== 'object') return null;
   const key = ['resources', 'resource', 'patterns', 'pattern', 'hosts', 'host', 'domains', 'domain', 'targets', 'target', 'match'].find((k) => sbxText(x[k]));
   const resources = key ? sbxWords(x[key]) : [];
@@ -213,6 +215,10 @@ function sbxRule(x) {
   const provenance = x.provenance && typeof x.provenance === 'object' ? x.provenance : {};
   const createdVia = (sbxPick(provenance, ['created_via', 'createdVia']) || sbxPick(x, ['created_via', 'createdVia'])).toLowerCase();
   const detail = [sbxPick(x, ['actions', 'methods', 'method']), sbxPick(x, ['path', 'paths']), sbxPick(x, ['protocol', 'protocols'])].filter(Boolean).join(' · ');
+  const global = SBX_GLOBAL_SCOPE.test(scope);
+  // Sans portée, sbx ne l'a pas dit : c'est la sandbox demandée.
+  const name = typeof projet === 'string' ? projet.toLowerCase() : null;
+  const mine = !scope || (!!name && [`sandbox:${name}`, name].includes(scope.toLowerCase()));
   return {
     id,
     resource: resources.join(', '),
@@ -222,10 +228,13 @@ function sbxRule(x) {
     type,
     createdVia,
     detail,
-    global: SBX_GLOBAL_SCOPE.test(scope),
-    // Seules les règles ajoutées à la main se retirent, par leur id : jamais celles de sbx (default-…) ni d'un kit
-    // (kit:…, provisioned), ni une règle sans id utilisable.
-    removable: createdVia === 'added' && SBX_RULE_ID.test(id) && !/^(default-|kit:)/i.test(id),
+    global,
+    // Portée d'une autre sandbox : affichée sous l'adresse.
+    other: !global && !mine,
+    // Seules les règles ajoutées à la main se retirent, par leur id et dans une portée connue (globale ou cette
+    // sandbox) : jamais celles de sbx (default-…) ni d'un kit (kit:…, provisioned), ni une règle sans id utilisable,
+    // ni celle d'une autre sandbox.
+    removable: createdVia === 'added' && SBX_RULE_ID.test(id) && !/^(default-|kit:)/i.test(id) && (global || mine),
   };
 }
 
@@ -245,8 +254,8 @@ function sbxTable(text, key) {
   return rows.map((cells) => Object.fromEntries(cols.map((c, i) => [c, cells[i] === '-' ? '' : cells[i]])));
 }
 
-// Règles réseau d'une sandbox, ou null si la réponse n'est pas comprise.
-function sbxParsePolicies(stdout) {
+// Règles réseau de la sandbox projet (« policy ls <projet> »), ou null si la réponse n'est pas comprise.
+function sbxParsePolicies(stdout, projet) {
   let list;
   try {
     list = sbxList(JSON.parse(stdout), ['rules', 'policies', 'network', 'items', 'data']);
@@ -254,7 +263,7 @@ function sbxParsePolicies(stdout) {
     list = sbxTable(stdout, /\b(RULE_ID|ID|RESOURCES?|RULE)\b/);
   }
   if (!list) return null;
-  const rules = list.map(sbxRule);
+  const rules = list.map((x) => sbxRule(x, projet));
   return rules.some((r) => !r) ? null : rules;
 }
 
