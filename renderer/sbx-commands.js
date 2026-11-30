@@ -122,16 +122,18 @@ function sbxArgs(req) {
       };
     }
     case 'policy-rm': {
-      // Par id, ou par adresse. La fenêtre retire par adresse avec la bonne portée : l'id de --json et le RULE_ID
-      // de --wide ne sont peut-être pas le même, et --id n'est pas documenté.
+      // Une règle de la liste se retire par son id (celui de « policy ls --json », un UUID pour une règle ajoutée
+      // à la main) : par adresse, avec -f, sbx pourrait emporter une autre règle sur la même adresse.
+      // --resource ne sert qu'au retrait manuel, quand la liste de sbx n'a pas pu être lue.
+      // Portée : --sandbox <projet>, ou rien pour une règle globale.
       if (req.id) {
         if (typeof req.id !== 'string' || !SBX_RULE_ID.test(req.id)) return { error: 'Identifiant de règle invalide.' };
         return { args: ['policy', 'rm', 'network', ...scope(!!req.global), '--id', req.id, '-f'] };
       }
-      // Plusieurs adresses (une règle ajoutée avec « a.example.com,b.example.com ») : passées comme à l'ajout.
-      const res = sbxCheckResources(req.resource);
-      if (res.error) return res;
-      return { args: ['policy', 'rm', 'network', ...scope(!!req.global), '--resource', res.list.join(','), '-f'] };
+      // Une seule adresse : --resource avec plusieurs adresses n'est pas documenté.
+      const problem = sbxCheckResource(sbxIsText(req.resource) ? req.resource.trim() : req.resource);
+      if (problem) return { error: problem };
+      return { args: ['policy', 'rm', 'network', ...scope(!!req.global), '--resource', req.resource.trim(), '-f'] };
     }
     case 'port-ls':
       return { args: ['port', 'ls', projet, '--json'] };
@@ -221,8 +223,9 @@ function sbxRule(x) {
     createdVia,
     detail,
     global: SBX_GLOBAL_SCOPE.test(scope),
-    // Seules les règles ajoutées à la main se retirent : jamais celles de sbx (default-…) ni d'un kit (kit:…, provisioned).
-    removable: createdVia === 'added' && !/^(default-|kit:)/i.test(id) && resources.length > 0,
+    // Seules les règles ajoutées à la main se retirent, par leur id : jamais celles de sbx (default-…) ni d'un kit
+    // (kit:…, provisioned), ni une règle sans id utilisable.
+    removable: createdVia === 'added' && SBX_RULE_ID.test(id) && !/^(default-|kit:)/i.test(id),
   };
 }
 

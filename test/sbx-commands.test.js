@@ -41,9 +41,13 @@ test('sbxArgs : retirer une règle par id ou par adresse', () => {
   assert.deepEqual(args({ action: 'policy-rm', id: 'r-12ab' }), ['policy', 'rm', 'network', '--sandbox', 'demo', '--id', 'r-12ab', '-f']);
   assert.deepEqual(args({ action: 'policy-rm', resource: ' api.example.com ' }), ['policy', 'rm', 'network', '--sandbox', 'demo', '--resource', 'api.example.com', '-f']);
   assert.deepEqual(args({ action: 'policy-rm', id: 'r1', global: true }), ['policy', 'rm', 'network', '--id', 'r1', '-f']);
-  // Règle globale retirée par adresse : sans --sandbox. Plusieurs adresses : comme à l'ajout.
+  // Règle ajoutée à la main : par son UUID, avec sa portée (sans --sandbox pour une règle globale).
+  const uuid = '3f2a6c1e-8d4b-4c2a-9e1f-0a1b2c3d4e5f';
+  assert.deepEqual(args({ action: 'policy-rm', id: uuid }), ['policy', 'rm', 'network', '--sandbox', 'demo', '--id', uuid, '-f']);
+  assert.deepEqual(args({ action: 'policy-rm', id: uuid, global: true }), ['policy', 'rm', 'network', '--id', uuid, '-f']);
+  // Retrait manuel par adresse : une seule à la fois (--resource avec plusieurs adresses n'est pas documenté).
   assert.deepEqual(args({ action: 'policy-rm', resource: 'ads.example.com', global: true }), ['policy', 'rm', 'network', '--resource', 'ads.example.com', '-f']);
-  assert.deepEqual(args({ action: 'policy-rm', resource: '*.example.org,cdn.example.net' }), ['policy', 'rm', 'network', '--sandbox', 'demo', '--resource', '*.example.org,cdn.example.net', '-f']);
+  refused({ action: 'policy-rm', resource: '*.example.org,cdn.example.net' });
 });
 
 test('sbxArgs : liste des règles, ports, détails, arrêt', () => {
@@ -148,6 +152,12 @@ test('une règle default-… ou kit:… ne se retire jamais, même marquée « a
     { id: 'u1', scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['c.example.com'] },
   ] })));
   assert.deepEqual(rules.map((r) => r.removable), [false, false, false]);
+  // Ajoutée à la main mais sans id utilisable : pas de « Retirer » (le retrait se fait par id).
+  const noId = plain(sbxParsePolicies(JSON.stringify({ rules: [
+    { scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['d.example.com'], provenance: { created_via: 'added' } },
+    { id: '-x', scope: 'sandbox:demo', type: 'network', decision: 'allow', resources: ['e.example.com'], provenance: { created_via: 'added' } },
+  ] })));
+  assert.deepEqual(noId.map((r) => r.removable), [false, false]);
 });
 
 test('sbxParsePolicies lit une liste emballée dans un objet', () => {

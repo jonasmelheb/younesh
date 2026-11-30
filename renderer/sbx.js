@@ -574,7 +574,7 @@ function openSbxCommands(s) {
         if (r.removable) {
           const rm = button('Retirer', '', async () => {
             if (r.global && !confirm(`Cette règle vaut pour toutes les sandboxes, pas seulement « ${projet} ». La retirer pour toutes ?\n\n${r.resource}`)) return;
-            const res = await run(net, { action: 'policy-rm', resource: r.resources.join(','), global: r.global }, rm);
+            const res = await run(net, { action: 'policy-rm', id: r.id, global: r.global }, rm);
             if (res) loadRules();
           });
           row.append(rm);
