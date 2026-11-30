@@ -215,7 +215,9 @@ function sbxRule(x, projet) {
   const type = sbxPick(x, ['resource_type', 'resourceType', 'type', 'kind', 'rule_type', 'ruleType']).toLowerCase();
   const provenance = x.provenance && typeof x.provenance === 'object' ? x.provenance : {};
   const createdVia = (sbxPick(provenance, ['created_via', 'createdVia']) || sbxPick(x, ['created_via', 'createdVia'])).toLowerCase();
-  const detail = [sbxPick(x, ['actions', 'methods', 'method']), sbxPick(x, ['path', 'paths']), sbxPick(x, ['protocol', 'protocols'])].filter(Boolean).join(' · ');
+  // Règle HTTP de sbx 0.54 : le chemin est dans http_targets [{ host, path }].
+  const httpPaths = Array.isArray(x.http_targets) ? x.http_targets.map((t) => (t && typeof t === 'object' ? sbxText(t.path) : '')).filter(Boolean).join(', ') : '';
+  const detail = [sbxPick(x, ['actions', 'methods', 'method']), sbxPick(x, ['path', 'paths']) || httpPaths, sbxPick(x, ['protocol', 'protocols'])].filter(Boolean).join(' · ');
   const global = SBX_GLOBAL_SCOPE.test(scope);
   // Sans portée, sbx ne l'a pas dit : c'est la sandbox demandée.
   const name = typeof projet === 'string' ? projet.toLowerCase() : null;
@@ -239,8 +241,9 @@ function sbxRule(x, projet) {
   };
 }
 
-// Règles réseau seulement (pas filesystem:…). Une règle sans type est gardée.
-const sbxNetworkRule = (r) => !r.type || r.type.startsWith('network');
+// Règles réseau seulement (pas filesystem:…). Une règle sans type est gardée. sbx 0.54 donne le type « http » à une
+// règle réseau qui a une méthode ou un chemin (--method, --path).
+const sbxNetworkRule = (r) => !r.type || r.type.startsWith('network') || r.type === 'http';
 
 // Tableau texte (« --wide ») : une ligne d'en-tête en majuscules, des colonnes séparées par deux espaces ou plus.
 // key : un mot que l'en-tête doit contenir.

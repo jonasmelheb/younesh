@@ -156,6 +156,17 @@ test('sbxParsePolicies lit « resource_type » : les règles fichiers ne sont pa
   assert.deepEqual(rules.filter(lib.sbxNetworkRule).map((r) => r.id), ['3f2a6c1e-8d4b-4c2a-9e1f-0a1b2c3d4e5f']);
 });
 
+// Règle HTTP exacte relevée sur le PC (sbx 0.54.1), avec un id ajouté : bloquer example.org, GET, /v1/**.
+test('une règle « http » (méthode, chemin) est une règle réseau, retirable, avec son chemin en détail', () => {
+  const [r] = plain(sbxParsePolicies(JSON.stringify({ rules: [
+    { id: '7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f', scope: 'sandbox:demo', resource_type: 'http', decision: 'deny', resources: ['example.org'], methods: ['GET'], http_targets: [{ host: 'example.org', path: '/v1/**' }], provenance: { created_via: 'added' } },
+  ] }), 'demo'));
+  assert.equal(lib.sbxNetworkRule(r), true);
+  assert.equal(r.removable, true);
+  assert.equal(r.decision, 'deny');
+  assert.equal(r.detail, 'GET · /v1/**');
+});
+
 test('une règle default-… ou kit:… ne se retire jamais, même marquée « added »', () => {
   const rules = plain(sbxParsePolicies(JSON.stringify({ rules: [
     { id: 'default-x', scope: 'global', type: 'network', decision: 'allow', resources: ['a.example.com'], provenance: { created_via: 'added' } },
