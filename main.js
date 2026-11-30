@@ -439,11 +439,13 @@ ipcMain.handle('pty:spawn', async (e, { id, shellPath, program, args, cwd, cols,
   });
   return { pid: term.pid, cwd: dir };
 });
+const SBX_MISSING = 'sbx est introuvable sur ce PC : installe-le avec « Préparer le poste ».';
+
 // Sandboxes déjà créées avec sbx. « sbx ls --json » renvoie une liste ; les anciennes versions l'emballent dans { sandboxes }.
 ipcMain.handle('sbx:list', async () => {
   const env = await freshEnv();
   return new Promise((resolve) => execFile('sbx', ['ls', '--json'], { windowsHide: true, timeout: 30000, env }, (err, stdout, stderr) => {
-    if (err) return resolve({ error: err.code === 'ENOENT' ? 'sbx est introuvable sur ce PC : installe-le avec « Préparer le poste ».' : (stderr || err.message).trim() });
+    if (err) return resolve({ error: err.code === 'ENOENT' ? SBX_MISSING : (stderr || err.message).trim() });
     try {
       const data = JSON.parse(stdout);
       const text = (v) => (typeof v === 'string' ? v : '');
@@ -459,6 +461,31 @@ ipcMain.handle('sbx:list', async () => {
     }
   }));
 });
+
+// Commandes de la fenêtre « Sandbox <projet> » (réseau, ports, détails, arrêt). La fenêtre n'envoie qu'une demande
+// ({ action, projet, champs… }) : les arguments sont reconstruits et revérifiés ici par sbx-commands.js, puis sbx est
+// lancé sans shell. Sa sortie et son erreur reviennent telles quelles.
+const { sbxArgs } = require(path.join(__dirname, 'renderer', 'sbx-commands.js'));
+const SBX_TIMEOUT = 30000;
+
+function sbxRun(req, exec = execFile, envPromise = freshEnv()) {
+  let built;
+  try {
+    built = sbxArgs(req);
+  } catch {
+    built = { error: 'Demande invalide.' };
+  }
+  if (built.error) return Promise.resolve({ ok: false, error: built.error });
+  return envPromise.then((env) => new Promise((resolve) => exec('sbx', built.args, { windowsHide: true, timeout: SBX_TIMEOUT, env, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const out = { stdout: String(stdout || ''), stderr: String(stderr || '') };
+    if (!err) return resolve({ ok: true, ...out });
+    if (err.code === 'ENOENT') return resolve({ ok: false, ...out, error: SBX_MISSING });
+    if (err.killed) return resolve({ ok: false, ...out, error: `sbx n'a pas répondu en ${SBX_TIMEOUT / 1000} s.` });
+    resolve({ ok: false, ...out, error: (out.stderr || out.stdout || err.message).trim() });
+  })));
+}
+
+ipcMain.handle('sbx:run', (_e, req) => sbxRun(req));
 
 // Ce qu'il faut sur un PC Windows avant sbx, d'après la doc de Docker. Chaque étape demande les droits
 // d'administrateur : elle s'ouvre dans un PowerShell à part, après la confirmation de Windows (UAC).

@@ -43,8 +43,9 @@
       <span id="active-dot" class="dot"></span>
       <span id="active-title"></span>
       <span id="active-path"></span>
+      <button id="btn-sbx-cmds" class="topbar-btn" hidden title="Réseau, ports, secret et commandes sbx de cette sandbox">⧉ Commandes sbx</button>
     </header>
-    <div id="terminals"><div id="split-divider"></div></div>
+    <div id="terminals"><div id="split-divider"></div><div id="split-divider-h" hidden></div></div>
     <div id="findbar" hidden>
       <input id="find-input" placeholder="Rechercher dans le terminal" spellcheck="false">
       <span id="find-count"></span>
@@ -74,6 +75,7 @@
   <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../node_modules/@xterm/addon-serialize/lib/addon-serialize.js"></script>
   <script src="themes.js"></script>
+  <script src="sbx-commands.js"></script>
   <script src="sbx.js"></script>
   <script src="ssh.js"></script>
   <script src="app.js"></script>

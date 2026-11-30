@@ -431,6 +431,7 @@ function removeSandbox(s) {
   api.kill(s.id);
   s.sbx.removed = true;
   save();
+  updateTopbar();
   sbxHelper(`Commandes sbx · ${projet}`, s.cwd, s.folderId, sbxFill(sbxConfig().cli.remove, { projet, dossier: `"${s.cwd}"` }), false);
 }
 
@@ -440,8 +441,225 @@ function sbxSessionMenu(m, s) {
     startSession(s);
   });
   menuItem(m, '⧉ Installer dans la sandbox…', () => openSbxInstall(s));
+  if (sbxReady(s)) menuItem(m, '⧉ Réseau et commandes sbx…', () => openSbxCommands(s));
   menuItem(m, '⧉ Supprimer la sandbox…', () => removeSandbox(s), 'danger');
   menuSep(m);
+}
+
+// ---------- Commandes d'une sandbox ----------
+
+// Sandbox déjà créée (et pas supprimée) : sa fenêtre « Sandbox <projet> » est proposée.
+const sbxReady = (s) => !!s?.sbx?.created && !s.sbx.removed;
+
+// Réseau (policy), ports, secret, détails et arrêt, pour la sandbox de la discussion s.
+// Les commandes sont écrites dans sbx-commands.js ; main.js les lance sans shell (api.sbxRun).
+function openSbxCommands(s) {
+  if (!sbxReady(s)) return;
+  const projet = s.sbx.projet;
+  const services = SBX_SECRET_SERVICES.map((x) => `<option value="${x}">${x}</option>`).join('');
+  openModal(`
+    <h2>Sandbox ${esc(projet)}</h2>
+    <section class="sbx-section" id="sbx-net">
+      <div class="setup-title">Réseau</div>
+      <p class="hint">Tout ce qui n'est pas autorisé ici est bloqué (règle default-deny-all de sbx). Bloquer l'emporte sur autoriser.</p>
+      <div class="sbx-rows"><small>Lecture des règles (sbx policy ls)…</small></div>
+      <form class="sbx-form">
+        <div class="segmented sbx-decision"><button type="button" data-d="allow" class="on">Autoriser</button><button type="button" data-d="deny">Bloquer</button></div>
+        <label class="field"><span>Adresses</span><div class="row"><input name="resources" placeholder="api.example.com, *.example.org" spellcheck="false" autocomplete="off"><button type="submit" class="primary">Ajouter</button></div></label>
+        <label class="check"><input type="checkbox" name="global"> Pour toutes les sandboxes</label>
+        <details class="sbx-options"><summary>Options</summary>
+          <label class="field"><span>Méthodes HTTP (facultatif)</span><input name="methods" placeholder="GET, POST" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span>Chemin (facultatif)</span><input name="path" placeholder="/v1/**" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span>Protocole</span><select name="protocols"><option value="">Tous</option><option value="tcp">tcp</option><option value="udp">udp</option></select></label>
+        </details>
+      </form>
+      <pre class="sbx-out" hidden></pre>
+    </section>
+    <section class="sbx-section" id="sbx-ports">
+      <div class="setup-title">Ports</div>
+      <div class="sbx-rows"><small>Lecture des ports (sbx port ls)…</small></div>
+      <form class="sbx-form">
+        <label class="field"><span>Port</span><div class="row"><input name="spec" placeholder="8080:3000 (port de ta machine : port de la sandbox)" spellcheck="false" autocomplete="off"><button type="submit" class="primary">Publier</button><button type="button" class="sbx-unpublish" hidden>Retirer</button></div></label>
+      </form>
+      <pre class="sbx-out" hidden></pre>
+    </section>
+    <section class="sbx-section" id="sbx-secret">
+      <div class="setup-title">Secret</div>
+      <div class="field"><div class="row"><select name="service">${services}</select><button type="button" class="sbx-secret">Définir pour cette sandbox</button></div>
+        <small>La commande s'ouvre dans la discussion « Commandes sbx · ${esc(projet)} » : tu y tapes la valeur, demandée par sbx. Younesh ne la garde pas.</small>
+        <small>Tape la valeur seulement quand sbx la demande.</small></div>
+    </section>
+    <section class="sbx-section" id="sbx-other">
+      <div class="setup-title">Autres</div>
+      <div class="sbx-actions"><button type="button" class="sbx-inspect">Détails</button><button type="button" class="sbx-stop danger">Arrêter la sandbox</button></div>
+      <pre class="sbx-out" hidden></pre>
+    </section>
+    <div class="modal-actions"><button type="button" id="cancel" class="primary">Fermer</button></div>`, (modal) => {
+    modal.classList.add('wide');
+    modal.querySelector('#cancel').addEventListener('click', closeModal);
+    const net = modal.querySelector('#sbx-net');
+    const ports = modal.querySelector('#sbx-ports');
+    const other = modal.querySelector('#sbx-other');
+
+    // Lance une commande : vérifiée ici d'abord (message clair), puis par main.js. La sortie s'affiche telle quelle.
+    const run = async (section, req, button) => {
+      const out = section.querySelector('.sbx-out');
+      const built = sbxArgs({ projet, ...req });
+      if (built.error) return sbxShowOut(out, null, built.error), null;
+      if (button) button.disabled = true;
+      out.hidden = false;
+      out.classList.remove('error');
+      out.textContent = `sbx ${built.args.join(' ')}\n…`;
+      const res = await api.sbxRun({ projet, ...req });
+      if (button) button.disabled = false;
+      if (out.isConnected) sbxShowOut(out, built.args, res);
+      return res;
+    };
+
+    // Réseau
+    let decision = 'allow';
+    net.querySelectorAll('.sbx-decision button').forEach((b) => b.addEventListener('click', () => {
+      decision = b.dataset.d;
+      net.querySelectorAll('.sbx-decision button').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    const loadRules = async () => {
+      const rows = net.querySelector('.sbx-rows');
+      rows.innerHTML = '<small>Lecture des règles (sbx policy ls)…</small>';
+      const json = await api.sbxRun({ action: 'policy-ls', projet });
+      let rules = json.ok ? sbxParsePolicies(json.stdout, projet) : null;
+      let raw = null;
+      if (!rules) {
+        // Format inconnu : le tableau détaillé, lu s'il se laisse lire, sinon affiché tel quel.
+        raw = await api.sbxRun({ action: 'policy-ls-wide', projet });
+        rules = raw.ok ? sbxParsePolicies(raw.stdout, projet) : null;
+      }
+      if (!rows.isConnected) return;
+      if (rules) {
+        // sbx rend aussi les règles globales : réseau seulement, celles de la sandbox d'abord, puis celles de toutes.
+        const network = rules.filter(sbxNetworkRule);
+        const mine = network.filter((r) => !r.global);
+        const all = network.filter((r) => r.global);
+        rows.innerHTML = '';
+        rows.append(sbxRuleGroup('Cette sandbox', mine, 'Aucune règle propre à cette sandbox.', true));
+        rows.append(sbxRuleGroup('Toutes les sandboxes', all, 'Aucune règle globale.', false));
+        return;
+      }
+      // Sortie brute, et, si sbx a répondu, un champ pour retirer une règle de cette sandbox par son adresse.
+      rows.innerHTML = '<pre class="sbx-raw"></pre>';
+      sbxShowOut(rows.querySelector('.sbx-raw'), ['policy', 'ls', projet, '--wide'], raw);
+      if (!raw.ok) return;
+      rows.insertAdjacentHTML('beforeend', '<div class="row sbx-manual"><input placeholder="Adresse de la règle à retirer (cette sandbox)" spellcheck="false" autocomplete="off"><button type="button">Retirer</button></div>');
+      const input = rows.querySelector('.sbx-manual input');
+      const manual = rows.querySelector('.sbx-manual button');
+      manual.addEventListener('click', async () => {
+        const res = await run(net, { action: 'policy-rm', resource: input.value }, manual);
+        if (res) loadRules();
+      });
+    };
+    // Un groupe de règles. « Retirer » seulement pour celles ajoutées à la main, par leur id, avec leur portée
+    // (--sandbox <projet>, ou rien pour une règle globale). Jamais pour une règle d'une autre sandbox.
+    const sbxRuleGroup = (title, rules, empty, open) => {
+      const group = document.createElement('details');
+      group.className = 'sbx-group';
+      group.open = open;
+      group.innerHTML = `<summary>${esc(title)} <span class="count">${rules.length}</span></summary>`;
+      if (!rules.length) group.insertAdjacentHTML('beforeend', `<small>${esc(empty)}</small>`);
+      for (const r of rules) {
+        const row = document.createElement('div');
+        row.className = 'sbx-row';
+        const word = /deny|block/.test(r.decision) ? 'Bloqué' : /allow/.test(r.decision) ? 'Autorisé' : r.decision;
+        row.innerHTML = `${word ? `<span class="sbx-tag ${word === 'Bloqué' ? 'deny' : 'allow'}">${esc(word)}</span>` : ''}<span class="info"><span class="name"></span><span class="sub"></span></span>`;
+        row.querySelector('.name').textContent = r.resource || r.id;
+        const sub = [r.other && `portée ${r.scope}`, r.removable ? 'ajoutée à la main' : r.id, r.detail].filter(Boolean).join(' · ');
+        if (sub) row.querySelector('.sub').textContent = sub;
+        else row.querySelector('.sub').remove();
+        if (r.removable) {
+          const rm = button('Retirer', '', async () => {
+            if (r.global && !confirm(`Cette règle vaut pour toutes les sandboxes, pas seulement « ${projet} ». La retirer pour toutes ?\n\n${r.resource}`)) return;
+            const res = await run(net, { action: 'policy-rm', id: r.id, global: r.global }, rm);
+            if (res) loadRules();
+          });
+          row.append(rm);
+        }
+        group.append(row);
+      }
+      return group;
+    };
+    net.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const res = await run(net, { action: 'policy-add', decision, resources: f.resources.value, global: f.global.checked, methods: f.methods.value, path: f.path.value.trim(), protocols: f.protocols.value }, f.querySelector('[type=submit]'));
+      if (res?.ok) f.resources.value = '';
+      if (res) loadRules();
+    });
+
+    // Ports
+    const unpublish = ports.querySelector('.sbx-unpublish');
+    const loadPorts = async () => {
+      const rows = ports.querySelector('.sbx-rows');
+      rows.innerHTML = '<small>Lecture des ports (sbx port ls)…</small>';
+      const json = await api.sbxRun({ action: 'port-ls', projet });
+      let list = json.ok ? sbxParsePorts(json.stdout) : null;
+      let raw = null;
+      if (!list) {
+        raw = await api.sbxRun({ action: 'port-ls-text', projet });
+        list = raw.ok ? sbxParsePorts(raw.stdout) : null;
+      }
+      if (!rows.isConnected) return;
+      // Liste illisible : le bouton Retirer du champ prend le relais.
+      unpublish.hidden = !!list;
+      if (!list) {
+        rows.innerHTML = '<pre class="sbx-raw"></pre>';
+        return sbxShowOut(rows.querySelector('.sbx-raw'), ['port', 'ls', projet], raw);
+      }
+      rows.innerHTML = list.length ? '' : '<small>Aucun port publié.</small>';
+      for (const p of list) {
+        const row = document.createElement('div');
+        row.className = 'sbx-row';
+        row.innerHTML = '<span class="info"><span class="name"></span></span>';
+        row.querySelector('.name').textContent = p.label;
+        const rm = button('Retirer', '', async () => (await run(ports, { action: 'port-unpublish', spec: p.spec }, rm)) && loadPorts());
+        row.append(rm);
+        rows.append(row);
+      }
+    };
+    ports.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const res = await run(ports, { action: 'port-publish', spec: f.spec.value.trim() }, f.querySelector('[type=submit]'));
+      if (res?.ok) f.spec.value = '';
+      if (res) loadPorts();
+    });
+    unpublish.addEventListener('click', async () => (await run(ports, { action: 'port-unpublish', spec: ports.querySelector('[name=spec]').value.trim() }, unpublish)) && loadPorts());
+
+    // Secret : sbx demande la valeur lui-même, dans un terminal de Younesh.
+    modal.querySelector('.sbx-secret').addEventListener('click', () => {
+      const r = sbxSecretLine(modal.querySelector('[name=service]').value, projet);
+      if (r.error) return toast(r.error);
+      closeModal();
+      sbxHelper(`Commandes sbx · ${projet}`, s.cwd, s.folderId, r.line, true);
+      toast(`Tape la valeur du secret dans « Commandes sbx · ${projet} », quand sbx la demande.`, 12000);
+    });
+
+    // Autres
+    other.querySelector('.sbx-inspect').addEventListener('click', (e) => run(other, { action: 'inspect' }, e.currentTarget));
+    other.querySelector('.sbx-stop').addEventListener('click', (e) => {
+      if (confirm(`Arrêter la sandbox « ${projet} » ? Claude s'y arrête aussi.`)) run(other, { action: 'stop' }, e.currentTarget);
+    });
+
+    loadRules();
+    loadPorts();
+  });
+}
+
+// Sortie d'une commande sbx dans un <pre>, telle que sbx l'a écrite. res : la réponse de main.js, ou un message.
+function sbxShowOut(out, args, res) {
+  out.hidden = false;
+  const failed = typeof res === 'string' || !res?.ok;
+  out.classList.toggle('error', failed);
+  const parts = typeof res === 'string' ? [res] : [res?.stdout, res?.stderr].map((x) => (x || '').trim()).filter(Boolean);
+  if (failed && res?.error && !parts.some((p) => p.includes(res.error))) parts.push(res.error);
+  out.textContent = (args ? `sbx ${args.join(' ')}\n` : '') + (parts.join('\n') || 'Fait.');
 }
 
 // ---------- Préparer le poste ----------

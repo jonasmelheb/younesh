@@ -14,7 +14,9 @@ let saveTimer = null;
 let branches = {}; // dossier -> branche git
 let savedBuffers = {}; // id -> contenu du terminal à la fermeture précédente
 const secretEnvs = new Map(); // id -> { NOM: valeur } pour le prochain lancement du shell, en mémoire seulement
-let split = null; // { left, right } quand deux discussions sont côte à côte
+// Discussions visibles ensemble (2 à 4), dans l'ordre de leurs emplacements (voir paneBoxes). Vide : une seule.
+let panes = [];
+const paneSplit = { x: 50, y: 50 }; // position des séparateurs, en % de la zone des terminaux
 const RESTORE_LINES = 1000;
 let search = '';
 
@@ -65,7 +67,7 @@ function storedState() {
     const { prefill, ...rest } = s;
     return rest;
   });
-  return { ...state, sessions };
+  return { ...state, sessions, panes: { ids: panes, x: paneSplit.x, y: paneSplit.y } };
 }
 
 // ---------- Démarrage ----------
@@ -82,6 +84,11 @@ async function init() {
     tunnels: stored.tunnels || [],
     closed: stored.closed || [],
   };
+  // Panneaux de la fois précédente, s'il en reste au moins deux.
+  panes = paneRestore(stored.panes?.ids, (id) => !!sessionById(id));
+  paneSplit.x = paneClamp(stored.panes?.x);
+  paneSplit.y = paneClamp(stored.panes?.y);
+  if (panes.length && !panes.includes(state.activeId)) state.activeId = panes[0];
   document.documentElement.style.setProperty('--sidebar-w', settings().sidebarWidth + 'px');
   applyAppearance();
   darkQuery.addEventListener('change', () => settings().theme === 'auto' && applyAppearance());
@@ -218,14 +225,14 @@ function ensureTerminal(s) {
   term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, url) => window.open(url)));
   const el = document.createElement('div');
   el.className = 'term';
-  el.innerHTML = '<div class="pane-head"><span class="pane-name"></span><button class="pane-close" title="Fermer le panneau (Ctrl+Maj+E)">✕</button></div>';
+  el.innerHTML = '<div class="pane-head"><span class="pane-name"></span><button class="pane-close" title="Fermer le panneau">✕</button></div>';
   el.querySelector('.pane-close').addEventListener('click', (e) => {
     e.stopPropagation();
-    const keep = split && (split.left === s.id ? split.right : split.left);
-    split = null;
-    if (keep) activate(keep);
+    closePane(s.id);
   });
-  el.addEventListener('mousedown', () => split && state.activeId !== s.id && activate(s.id));
+  // Un clic dans le terminal active le panneau. Pas dans son en-tête : le ✕ d'un panneau inactif l'activerait avant
+  // de le fermer, et c'est un voisin qui deviendrait actif au lieu du panneau qui l'était.
+  el.addEventListener('mousedown', (e) => !e.target.closest('.pane-head') && panes.includes(s.id) && state.activeId !== s.id && activate(s.id));
   $('#terminals').appendChild(el);
   term.open(el);
   if (st.gpu) enableGpu(term);
@@ -406,6 +413,7 @@ function paletteActions() {
     { label: 'Ouvrir une sandbox existante', run: () => openSbxExisting() },
     { label: 'Préparer le poste pour sbx', run: openSbxSetup },
     { label: 'Configurer sbx', run: openSbxConfig },
+    ...(sbxReady(sessionById(state.activeId)) ? [{ label: 'Réseau et commandes sbx de la sandbox', run: () => openSbxCommands(sessionById(state.activeId)) }] : []),
     ...(sshEnabled() ? [
       { label: 'Nouvelle connexion SSH', run: () => openSshDialog() },
       { label: 'Importer les serveurs de ~/.ssh/config', run: () => openSshImport() },
@@ -414,7 +422,11 @@ function paletteActions() {
     ] : []),
     { label: 'Nouveau dossier', hint: 'Ctrl+Maj+D', run: () => createFolder() },
     { label: 'Chercher dans le terminal', hint: 'Ctrl+Maj+F', run: openFind },
-    { label: 'Deux discussions côte à côte', hint: 'Ctrl+Maj+E', run: toggleSplit },
+    { label: panes.length ? 'Revenir à une seule discussion' : 'Discussions côte à côte', hint: 'Ctrl+Maj+E', run: toggleSplit },
+    ...(panes.length ? [
+      { label: 'Panneau suivant', hint: 'Ctrl+Maj+Pg suiv', run: () => cyclePane(1) },
+      { label: 'Panneau précédent', hint: 'Ctrl+Maj+Pg préc', run: () => cyclePane(-1) },
+    ] : []),
     { label: 'Discussion qui attend', hint: 'Ctrl+Maj+U', run: jumpToAttention },
     { label: 'Renommer la discussion', hint: 'F2', run: () => state.activeId && startRename('session', state.activeId) },
     { label: 'Fermer la discussion', hint: 'Ctrl+Maj+W', run: () => state.activeId && closeSession(state.activeId) },
@@ -719,6 +731,7 @@ async function startSession(s) {
     if (s.sbx && !s.sbx.created) {
       s.sbx.created = true;
       save();
+      if (s.id === state.activeId) updateTopbar();
     }
     // Commande tapée pour l'utilisateur (sans Entrée quand il doit d'abord attendre quelque chose).
     // Une commande qui attend un secret n'est tapée que si ce lancement a reçu les variables.
@@ -798,19 +811,20 @@ function activate(id) {
   const s = sessionById(id);
   if (!s) return;
   // Côte à côte, la discussion choisie prend la place de celle du panneau actif.
-  if (split && split.left !== id && split.right !== id) {
-    if (split.left === state.activeId) split.left = id;
-    else split.right = id;
-  }
+  panes = paneReplace(panes, state.activeId, id);
   state.activeId = id;
   if (!$('#findbar').hidden) closeFind();
   const rt = ensureTerminal(s);
+  // Les autres panneaux aussi : au redémarrage, ils n'ont pas encore de terminal.
+  const others = panes.map(sessionById).filter((x) => x && x.id !== id);
+  others.forEach(ensureTerminal);
   layout();
   rt.unread = false;
   rt.attention = false;
   lastUsed.set(id, Date.now());
   $('#empty').hidden = true;
-  if (!rt.running && !rt.exited) startSession(s);
+  // Démarrés une fois placés : le terminal a déjà sa taille quand le shell se lance.
+  [s, ...others].forEach(wake);
   requestAnimationFrame(() => {
     safeFit(rt);
     rt.term.focus();
@@ -820,42 +834,128 @@ function activate(id) {
   save();
 }
 
+// Terminal de la discussion, démarré s'il est encore en veille (une seule fois, même appelé deux fois de suite).
+function wake(s) {
+  const rt = ensureTerminal(s);
+  if (!rt.running && !rt.exited && !rt.waking) {
+    rt.waking = true;
+    startSession(s).finally(() => (rt.waking = false));
+  }
+  return rt;
+}
+
+// ---------- Panneaux (jusqu'à 4 discussions visibles) ----------
+
+const PANES_MAX = 4;
+const paneClamp = (v) => (Number.isFinite(v) ? Math.max(20, Math.min(80, v)) : 50);
+
+// Ajoute id à côté. Sans panneau : la discussion active et id. Au-delà de 4 : id remplace le panneau actif.
+function paneAdd(list, activeId, id) {
+  if (list.includes(id)) return list;
+  if (!list.length) return activeId && activeId !== id ? [activeId, id] : list;
+  if (list.length < PANES_MAX) return [...list, id];
+  return paneReplace(list, activeId, id);
+}
+
+// id prend la place du panneau actif (clic dans la barre de gauche). Déjà visible : rien ne bouge.
+function paneReplace(list, activeId, id) {
+  if (!list.length || list.includes(id)) return list;
+  const i = Math.max(0, list.indexOf(activeId));
+  return list.map((x, j) => (j === i ? id : x));
+}
+
+// Retire un panneau ; s'il n'en reste qu'un, on revient à une seule discussion.
+function paneRemove(list, id) {
+  const rest = list.filter((x) => x !== id);
+  return rest.length >= 2 ? rest : [];
+}
+
+// Panneaux enregistrés : ceux dont la discussion existe encore, sans doublon, 4 au plus ; au moins 2, sinon aucun.
+function paneRestore(ids, exists) {
+  if (!Array.isArray(ids)) return [];
+  const kept = [...new Set(ids.filter((id) => typeof id === 'string' && exists(id)))].slice(0, PANES_MAX);
+  return kept.length >= 2 ? kept : [];
+}
+
+// Emplacement de chaque panneau, en % : x sépare les colonnes, y les lignes.
+// 2 : gauche | droite. 3 : le premier à gauche sur toute la hauteur, les deux autres empilés à droite.
+// 4 : en haut à gauche, en haut à droite, en bas à droite, puis en bas à gauche : passer de 3 à 4 ne déplace personne.
+function paneBoxes(n, x = 50, y = 50) {
+  const L = { left: 0, width: x };
+  const R = { left: x, width: 100 - x };
+  const full = { top: 0, height: 100 };
+  const top = { top: 0, height: y };
+  const bottom = { top: y, height: 100 - y };
+  if (n === 2) return [{ ...L, ...full }, { ...R, ...full }];
+  if (n === 3) return [{ ...L, ...full }, { ...R, ...top }, { ...R, ...bottom }];
+  if (n === 4) return [{ ...L, ...top }, { ...R, ...top }, { ...R, ...bottom }, { ...L, ...bottom }];
+  return [{ left: 0, width: 100, ...full }];
+}
+
 function layout() {
-  const visible = split ? [split.left, split.right] : [state.activeId];
-  $('#terminals').classList.toggle('split', !!split);
+  const visible = panes.length ? panes : [state.activeId];
+  const boxes = paneBoxes(panes.length, paneSplit.x, paneSplit.y);
+  const box = $('#terminals');
+  box.classList.toggle('split', panes.length > 1);
+  box.dataset.panes = panes.length;
   for (const [id, rt] of runtime) {
+    const i = panes.indexOf(id);
     rt.el.classList.toggle('visible', visible.includes(id));
-    rt.el.classList.toggle('pane-left', !!split && id === split.left);
-    rt.el.classList.toggle('pane-right', !!split && id === split.right);
-    rt.el.classList.toggle('pane-focus', !!split && id === state.activeId);
+    rt.el.classList.toggle('pane-focus', i >= 0 && id === state.activeId);
+    const b = i >= 0 ? boxes[i] : null;
+    // Un panneau garde un écart d'un pixel avec le séparateur, qui dessine le trait.
+    Object.assign(rt.el.style, b ? { left: b.left + '%', top: b.top + '%', width: b.width + '%', height: b.height + '%' } : { left: '', top: '', width: '', height: '' });
     rt.el.querySelector('.pane-name').textContent = sessionById(id)?.name || '';
   }
+  // Séparateur vertical dès deux panneaux ; horizontal dans la colonne de droite à trois, sur toute la largeur à quatre.
+  $('#split-divider').style.left = paneSplit.x + '%';
+  const h = $('#split-divider-h');
+  h.hidden = panes.length < 3;
+  h.style.top = paneSplit.y + '%';
+  h.style.left = panes.length === 3 ? paneSplit.x + '%' : '0';
   requestAnimationFrame(() => visible.forEach((id) => runtime.get(id) && safeFit(runtime.get(id))));
 }
 
+// « Ouvrir à côté » : un panneau de plus tant qu'il y en a moins de 4, sinon à la place du panneau actif.
 function openSplit(id) {
   const s = sessionById(id);
   if (!s || id === state.activeId) return;
-  if (!split) split = { left: state.activeId, right: id };
-  else if (split.left !== id && split.right !== id) {
-    if (split.left === state.activeId) split.right = id;
-    else split.left = id;
-  }
+  panes = paneAdd(panes, state.activeId, id);
   activate(id);
 }
 
-function closeSplit() {
-  split = null;
+// Retire ce panneau seulement ; les autres se réarrangent.
+function closePane(id) {
+  if (!panes.includes(id)) return;
+  const rest = panes.filter((x) => x !== id);
+  panes = paneRemove(panes, id);
+  const next = rest.includes(state.activeId) ? state.activeId : rest[0];
+  if (next) return activate(next);
   layout();
   render();
+  save();
+}
+
+function closeSplit() {
+  panes = [];
+  layout();
+  render();
+  save();
   runtime.get(state.activeId)?.term.focus();
 }
 
-// Ctrl+Maj+E : ouvre à côté la dernière discussion utilisée, ou referme le panneau.
+// Ctrl+Maj+E : ouvre à côté la dernière discussion utilisée, ou revient à une seule discussion (celle du panneau actif).
 function toggleSplit() {
-  if (split) return closeSplit();
+  if (panes.length) return closeSplit();
   const other = [...lastUsed.entries()].filter(([id]) => id !== state.activeId && sessionById(id)).sort((a, b) => b[1] - a[1])[0]?.[0] || visibleOrder().find((id) => id !== state.activeId);
   if (other) openSplit(other);
+}
+
+// Panneau suivant (dir 1) ou précédent (-1), dans l'ordre des emplacements.
+function cyclePane(dir) {
+  if (panes.length < 2) return;
+  const i = panes.indexOf(state.activeId);
+  activate(panes[(i + dir + panes.length) % panes.length]);
 }
 
 function showEmpty() {
@@ -935,11 +1035,12 @@ function closeSession(id, force) {
   const visible = visibleOrder();
   const idx = visible.indexOf(id);
   state.sessions = state.sessions.filter((x) => x.id !== id);
-  if (split && (split.left === id || split.right === id)) {
-    const other = split.left === id ? split.right : split.left;
-    split = null;
+  if (panes.includes(id)) {
+    const rest = panes.filter((x) => x !== id);
+    panes = paneRemove(panes, id);
     if (state.activeId === id) {
-      activate(other);
+      activate(rest[0]);
+      render();
       save();
       return;
     }
@@ -1138,7 +1239,7 @@ const KIND_ICON = { shell: '›_', claude: '✳', sandbox: '⧉', ssh: SSH_ICON 
 
 function sessionEl(s) {
   const el = document.createElement('div');
-  el.className = `session ${s.kind}` + (s.id === state.activeId ? ' active' : split && (split.left === s.id || split.right === s.id) ? ' in-split' : '');
+  el.className = `session ${s.kind}` + (s.id === state.activeId ? ' active' : panes.includes(s.id) ? ' in-split' : '');
   el.dataset.session = s.id;
   el.draggable = true;
   const color = colorOf(s);
@@ -1235,6 +1336,7 @@ function updateTopbar() {
   const sbx = s?.sbx ? `  ·  sbx : ${s.sbx.projet}  ·  image : ${sbxImageLabel(s)}` : '';
   $('#active-path').textContent = !s ? '' : s.ssh ? sshLabel(s.ssh) + (remote ? `  ${remote}` : '') : shortPath(cwdOf(s)) + (branch ? `  ⎇ ${branch}` : '') + sbx;
   $('#active-dot').style.visibility = s ? 'visible' : 'hidden';
+  $('#btn-sbx-cmds').hidden = !sbxReady(s);
   if (s) setDot($('#active-dot'), s.id);
   document.title = s ? `${s.name} — Younesh` : 'Younesh';
 }
@@ -1484,8 +1586,8 @@ function sessionMenu(e, s) {
     if (s.ssh) sshSessionMenu(m, s);
     menuItem(m, 'Renommer', () => startRename('session', s.id));
     menuItem(m, 'Dupliquer', () => duplicateSession(s.id));
-    if (s.id !== state.activeId) menuItem(m, '◫ Ouvrir à côté', () => openSplit(s.id));
-    if (split && (split.left === s.id || split.right === s.id)) menuItem(m, '◫ Fermer le panneau', closeSplit);
+    if (s.id !== state.activeId && !panes.includes(s.id)) menuItem(m, panes.length >= PANES_MAX ? '◫ Ouvrir à la place du panneau actif' : '◫ Ouvrir à côté', () => openSplit(s.id));
+    if (panes.includes(s.id)) menuItem(m, '◫ Fermer le panneau', () => closePane(s.id));
     menuItem(m, s.ssh ? (rt?.running ? 'Se reconnecter' : 'Se connecter') : rt?.running ? 'Redémarrer' : 'Démarrer', () => {
       activate(s.id);
       startSession(s);
@@ -1663,7 +1765,7 @@ function openSettings() {
       <label class="check"><input type="checkbox" name="autoUpdate" ${st.autoUpdate ? 'checked' : ''}> Mettre à jour Younesh automatiquement (Younesh-Setup et la portable ; le .msi signale les nouvelles versions)</label>
       <label class="check"><input type="checkbox" name="ssh" ${st.ssh ? 'checked' : ''}> Activer SSH : connexions aux serveurs et tunnels (redirection de ports)</label>
       <label class="check"><input type="checkbox" name="gpu" ${st.gpu ? 'checked' : ''}> Accélération graphique (plus fluide, à décocher en cas d'affichage bizarre)</label>
-      <small style="color:var(--muted)">Raccourcis : Ctrl+Maj+P sélecteur rapide · Ctrl+Maj+T discussion · Ctrl+Maj+N Claude · Ctrl+Maj+Q terminal dans le dossier personnel · Ctrl+Maj+D dossier · Ctrl+Tab suivante · Ctrl+Maj+W fermer · F2 renommer · Ctrl+Maj+F chercher dans le terminal · Ctrl+Maj+B barre latérale · Ctrl+Maj+U discussion qui attend · Ctrl+Maj+E côte à côte · Ctrl +/− taille</small>
+      <small style="color:var(--muted)">Raccourcis : Ctrl+Maj+P sélecteur rapide · Ctrl+Maj+T discussion · Ctrl+Maj+N Claude · Ctrl+Maj+Q terminal dans le dossier personnel · Ctrl+Maj+D dossier · Ctrl+Tab suivante · Ctrl+Maj+W fermer · F2 renommer · Ctrl+Maj+F chercher dans le terminal · Ctrl+Maj+B barre latérale · Ctrl+Maj+U discussion qui attend · Ctrl+Maj+E côte à côte (jusqu'à 4) · Ctrl+Maj+Pg suiv/préc panneau suivant · Ctrl +/− taille</small>
       <div class="modal-actions"><button type="button" id="cancel">Annuler</button><button type="submit" class="primary">Enregistrer</button></div>
     </form>`, (modal) => {
     const form = modal.querySelector('form');
@@ -1823,8 +1925,9 @@ function handleShortcut(e) {
   e.preventDefault();
   e.stopPropagation();
   if (e.ctrlKey && e.key === 'Tab') return cycle(e.shiftKey ? -1 : 1);
-  if (e.key === 'PageDown') return cycle(1);
-  if (e.key === 'PageUp') return cycle(-1);
+  // Avec Maj, d'un panneau à l'autre quand plusieurs sont ouverts ; sinon, d'une discussion à l'autre.
+  if (e.key === 'PageDown') return e.shiftKey && panes.length ? cyclePane(1) : cycle(1);
+  if (e.key === 'PageUp') return e.shiftKey && panes.length ? cyclePane(-1) : cycle(-1);
   if (e.key === 'F2') return state.activeId && startRename('session', state.activeId);
   if (e.key === '=' || e.key === '+') return changeFontSize(1);
   if (e.key === '-') return changeFontSize(-1);
@@ -1859,6 +1962,7 @@ function bindUI() {
   $('#btn-ssh').addEventListener('contextmenu', sshButtonMenu);
   $('#btn-tunnels').addEventListener('click', () => openTunnels());
   $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-sbx-cmds').addEventListener('click', () => openSbxCommands(sessionById(state.activeId)));
   $('#palette-input').addEventListener('input', () => {
     paletteIndex = 0;
     renderPalette();
@@ -1924,23 +2028,26 @@ function bindUI() {
   window.addEventListener('blur', closeMenu);
   $('#modal-backdrop').addEventListener('mousedown', (e) => e.target.id === 'modal-backdrop' && closeModal());
 
-  // Partage entre les deux panneaux.
-  const divider = $('#split-divider');
-  divider.addEventListener('mousedown', (e) => {
+  // Séparateurs des panneaux : vertical (les deux colonnes) et horizontal (les lignes).
+  const drag = (el, axis) => el.addEventListener('mousedown', (e) => {
     e.preventDefault();
     const box = $('#terminals').getBoundingClientRect();
+    el.classList.add('active');
     const move = (ev) => {
-      const ratio = Math.max(20, Math.min(80, ((ev.clientX - box.left) / box.width) * 100));
-      $('#terminals').style.setProperty('--split', ratio + '%');
+      paneSplit[axis] = paneClamp(axis === 'x' ? ((ev.clientX - box.left) / box.width) * 100 : ((ev.clientY - box.top) / box.height) * 100);
       layout();
     };
     const up = () => {
+      el.classList.remove('active');
       removeEventListener('mousemove', move);
       removeEventListener('mouseup', up);
+      save();
     };
     addEventListener('mousemove', move);
     addEventListener('mouseup', up);
   });
+  drag($('#split-divider'), 'x');
+  drag($('#split-divider-h'), 'y');
 
   // Largeur de la barre latérale.
   const resizer = $('#resizer');
