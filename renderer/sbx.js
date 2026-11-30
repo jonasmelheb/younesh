@@ -465,14 +465,13 @@ function openSbxCommands(s) {
       <div class="sbx-rows"><small>Lecture des règles (sbx policy ls)…</small></div>
       <form class="sbx-form">
         <div class="segmented sbx-decision"><button type="button" data-d="allow" class="on">Autoriser</button><button type="button" data-d="deny">Bloquer</button></div>
-        <label class="field"><span>Adresses</span><input name="resources" placeholder="api.example.com, *.example.org" spellcheck="false" autocomplete="off"></label>
+        <label class="field"><span>Adresses</span><div class="row"><input name="resources" placeholder="api.example.com, *.example.org" spellcheck="false" autocomplete="off"><button type="submit" class="primary">Ajouter</button></div></label>
         <label class="check"><input type="checkbox" name="global"> Pour toutes les sandboxes</label>
         <details class="sbx-options"><summary>Options</summary>
           <label class="field"><span>Méthodes HTTP (facultatif)</span><input name="methods" placeholder="GET, POST" spellcheck="false" autocomplete="off"></label>
           <label class="field"><span>Chemin (facultatif)</span><input name="path" placeholder="/v1/**" spellcheck="false" autocomplete="off"></label>
           <label class="field"><span>Protocole</span><select name="protocols"><option value="">Tous</option><option value="tcp">tcp</option><option value="udp">udp</option></select></label>
         </details>
-        <div class="sbx-actions"><button type="submit" class="primary">Ajouter</button></div>
       </form>
       <pre class="sbx-out" hidden></pre>
     </section>
