@@ -380,3 +380,14 @@ test('runSetupStep coche l\'étape une fois lancée', async () => {
   assert.equal(calls[0][3], 'sbx login --token {secret:T}');
   assert.deepEqual(plain(calls[0][5]), { T: 'jeton' });
 });
+
+test('sbxReady : la fenêtre des commandes sbx seulement pour une sandbox créée et pas supprimée', () => {
+  const { r } = setup();
+  const { sbxReady } = r.pick('sbxReady');
+  assert.equal(sbxReady({ kind: 'sandbox', sbx: { projet: 'demo', created: true } }), true);
+  assert.equal(sbxReady({ kind: 'sandbox', sbx: { projet: 'demo', created: false } }), false);
+  assert.equal(sbxReady({ kind: 'sandbox', sbx: { projet: 'demo', created: true, removed: true } }), false);
+  assert.equal(sbxReady({ kind: 'sandbox', cwd: '/w' }), false);
+  assert.equal(sbxReady({ kind: 'shell' }), false);
+  assert.equal(sbxReady(undefined), false);
+});

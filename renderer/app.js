@@ -411,6 +411,7 @@ function paletteActions() {
     { label: 'Ouvrir une sandbox existante', run: () => openSbxExisting() },
     { label: 'Préparer le poste pour sbx', run: openSbxSetup },
     { label: 'Configurer sbx', run: openSbxConfig },
+    ...(sbxReady(sessionById(state.activeId)) ? [{ label: 'Réseau et commandes sbx de la sandbox', run: () => openSbxCommands(sessionById(state.activeId)) }] : []),
     ...(sshEnabled() ? [
       { label: 'Nouvelle connexion SSH', run: () => openSshDialog() },
       { label: 'Importer les serveurs de ~/.ssh/config', run: () => openSshImport() },
@@ -728,6 +729,7 @@ async function startSession(s) {
     if (s.sbx && !s.sbx.created) {
       s.sbx.created = true;
       save();
+      if (s.id === state.activeId) updateTopbar();
     }
     // Commande tapée pour l'utilisateur (sans Entrée quand il doit d'abord attendre quelque chose).
     // Une commande qui attend un secret n'est tapée que si ce lancement a reçu les variables.
@@ -1332,6 +1334,7 @@ function updateTopbar() {
   const sbx = s?.sbx ? `  ·  sbx : ${s.sbx.projet}  ·  image : ${sbxImageLabel(s)}` : '';
   $('#active-path').textContent = !s ? '' : s.ssh ? sshLabel(s.ssh) + (remote ? `  ${remote}` : '') : shortPath(cwdOf(s)) + (branch ? `  ⎇ ${branch}` : '') + sbx;
   $('#active-dot').style.visibility = s ? 'visible' : 'hidden';
+  $('#btn-sbx-cmds').hidden = !sbxReady(s);
   if (s) setDot($('#active-dot'), s.id);
   document.title = s ? `${s.name} — Younesh` : 'Younesh';
 }
@@ -1957,6 +1960,7 @@ function bindUI() {
   $('#btn-ssh').addEventListener('contextmenu', sshButtonMenu);
   $('#btn-tunnels').addEventListener('click', () => openTunnels());
   $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-sbx-cmds').addEventListener('click', () => openSbxCommands(sessionById(state.activeId)));
   $('#palette-input').addEventListener('input', () => {
     paletteIndex = 0;
     renderPalette();
