@@ -35,10 +35,12 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 
   The cube button, next to search, also **opens an existing sandbox**: Younesh lists the ones on the PC (`sbx ls`), even those created in another terminal, and reopens it in a discussion.
   The configuration is stored locally and can be imported or exported as JSON (right-click the cube → Configure sbx). Placeholders: `{projet}`, `{dossier}`, `{script}`, and `{secret:NAME}`, asked when the command runs and never saved: Younesh hands it to the shell as an environment variable, the typed command only holds its name (`$env:NAME`, `%NAME%` or `$NAME`), and the "Préparation du poste (sbx)" tab is not kept from one session to the next. Put `{secret:NAME}` on its own or inside double quotes (`"Bearer {secret:NAME}"`), never inside a single-quoted string: the shell would not expand the variable there, so Younesh refuses the step and says why.
+
+  **Sandbox commands**: on a sandbox that already exists, the « ⧉ Commandes sbx » button in the top bar (also right-click on the session, or the quick switcher) opens a window for that sandbox: network rules (allow or block addresses for this sandbox or for all of them, with optional HTTP methods, path and protocol; rules you added can be removed, sbx's own rules are only shown), published ports, a secret for a service (the command opens in a terminal and sbx asks for the value itself: Younesh never sees or keeps it), details (`sbx inspect`) and stop. These commands run without a shell, with checked arguments, and show sbx's output as is.
 - **SSH and tunnels** (turn on in Settings): the server button adds SSH connections to the sidebar, like any session, or imports them from `~/.ssh/config`. Younesh runs the OpenSSH client that ships with Windows, so keys, the SSH agent and `known_hosts` work as usual. **Tunnels** (port forwarding) run in the background, each with its own on/off switch: local (`-L`, a server's database on `localhost`), remote (`-R`) or a SOCKS proxy (`-D`). Younesh asks for a password, passphrase or new server fingerprint in a small window when ssh needs one, reopens a tunnel that drops, and can open tunnels when it starts. No password is ever saved.
 - **Startup command**: e.g. `npm run dev`, restarted in one click.
 - **Launch a whole folder**: ▶ on a folder starts all its sessions (server, Claude, tests…) at once; « Stop all » stops them.
-- **Side by side**: open two sessions next to each other, with a draggable divider.
+- **Side by side, up to 4**: right-click a session, « Ouvrir à côté », to show up to four sessions in the same page (two side by side, one on the left and two stacked on the right, then a 2 × 2 grid), with draggable dividers. Each pane has its own close button; the layout comes back after a restart.
 - **Drop a file** in the terminal to paste its path, quoted for your shell.
 - **Restore content**: the last 1000 lines of each terminal come back after a restart.
 - **Themes**: Dark, Midnight, Graphite, Light or automatic, cursor style, translucent sidebar (Windows 11 Mica, experimental).
@@ -62,6 +64,7 @@ Download from the [Releases](https://github.com/jonasmelheb/younesh/releases) pa
 | Find in terminal | Ctrl+Shift+F |
 | Jump to the session waiting for you | Ctrl+Shift+U |
 | Side by side on / off | Ctrl+Shift+E |
+| Next / previous pane | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp |
 | Toggle sidebar | Ctrl+Shift+B |
 | Font size | Ctrl + / Ctrl − / Ctrl 0 |
 | Copy / paste | Ctrl+C (with a selection) or Ctrl+Shift+C / Ctrl+V |

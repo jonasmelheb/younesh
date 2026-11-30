@@ -35,10 +35,12 @@ Un terminal pour Windows où chaque discussion est rangée à gauche, dans des d
 
   Le bouton cube, à côté de la recherche, sert aussi à **ouvrir une sandbox existante** : Younesh liste celles du PC (`sbx ls`), même créées dans un autre terminal, et la rouvre dans une discussion.
   La configuration reste sur le PC et s'importe ou s'exporte en JSON (clic droit sur le cube, Configurer sbx). Variables : `{projet}`, `{dossier}`, `{script}`, et `{secret:NOM}`, demandé au lancement et jamais enregistré : Younesh le donne au shell comme variable d'environnement, la commande tapée ne contient que son nom (`$env:NOM`, `%NOM%` ou `$NOM`) et la discussion « Préparation du poste (sbx) » n'est pas gardée d'une session à l'autre. Mets `{secret:NOM}` seul ou entre guillemets (`"Bearer {secret:NOM}"`), jamais au milieu d'un texte entre apostrophes : le shell n'y remplacerait pas la variable, et Younesh refuse l'étape en le disant.
+
+  **Commandes d'une sandbox** : sur une sandbox déjà créée, le bouton « ⧉ Commandes sbx » de la barre du haut (aussi par clic droit sur la discussion, ou le sélecteur rapide) ouvre la fenêtre de cette sandbox : règles réseau (autoriser ou bloquer des adresses pour cette sandbox ou pour toutes, avec méthodes HTTP, chemin et protocole en option ; les règles ajoutées à la main se retirent, celles de sbx sont seulement affichées), ports publiés, secret d'un service (la commande s'ouvre dans un terminal et c'est sbx qui demande la valeur : Younesh ne la voit pas et ne la garde pas), détails (`sbx inspect`) et arrêt. Ces commandes partent sans shell, avec des arguments vérifiés, et la sortie de sbx s'affiche telle quelle.
 - **SSH et tunnels** (à activer dans les Réglages) : le bouton serveur ajoute des connexions SSH dans la barre latérale, comme n'importe quelle discussion, ou les importe depuis `~/.ssh/config`. Younesh lance le client OpenSSH livré avec Windows : les clés, l'agent SSH et `known_hosts` marchent comme d'habitude. Les **tunnels** (redirection de ports) tournent en arrière-plan, chacun avec son interrupteur : local (`-L`, la base de données d'un serveur sur `localhost`), distant (`-R`) ou proxy SOCKS (`-D`). Quand ssh demande un mot de passe, une phrase de passe ou de confirmer un nouveau serveur, Younesh pose la question dans une petite fenêtre. Un tunnel qui coupe se relance tout seul, et un tunnel peut s'ouvrir au démarrage de Younesh. Aucun mot de passe n'est enregistré.
 - **Commande au démarrage** : par exemple `npm run dev` pour un serveur qui se relance d'un clic.
 - **Tout lancer** : ▶ sur un dossier démarre toutes ses discussions (serveur, Claude, tests…) d'un coup ; « Tout arrêter » les coupe.
-- **Côte à côte** : deux discussions l'une à côté de l'autre, avec un séparateur déplaçable.
+- **Côte à côte, jusqu'à 4** : clic droit sur une discussion, « Ouvrir à côté », pour afficher jusqu'à quatre discussions dans la même page (deux côte à côte, une à gauche et deux empilées à droite, puis une grille 2 × 2), avec des séparateurs déplaçables. Chaque panneau a son bouton de fermeture ; la disposition revient au redémarrage.
 - **Glisser un fichier** dans le terminal pour coller son chemin, avec les guillemets qu'il faut.
 - **Contenu retrouvé** : les 1000 dernières lignes de chaque terminal reviennent après un redémarrage.
 - **Thèmes** : Sombre, Minuit, Graphite, Clair ou automatique, style du curseur, barre latérale translucide (effet Mica de Windows 11, expérimental).
@@ -62,6 +64,7 @@ Un terminal pour Windows où chaque discussion est rangée à gauche, dans des d
 | Chercher dans le terminal | Ctrl+Maj+F |
 | Aller à la discussion qui attend | Ctrl+Maj+U |
 | Côte à côte / un seul panneau | Ctrl+Maj+E |
+| Panneau suivant / précédent | Ctrl+Maj+Pg suiv / Ctrl+Maj+Pg préc |
 | Masquer la barre latérale | Ctrl+Maj+B |
 | Taille du texte | Ctrl + / Ctrl − / Ctrl 0 |
 | Copier / coller | Ctrl+C (avec une sélection) ou Ctrl+Maj+C / Ctrl+V |
