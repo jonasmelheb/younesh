@@ -469,7 +469,12 @@ const { sbxArgs } = require(path.join(__dirname, 'renderer', 'sbx-commands.js'))
 const SBX_TIMEOUT = 30000;
 
 function sbxRun(req, exec = execFile, envPromise = freshEnv()) {
-  const built = sbxArgs(req);
+  let built;
+  try {
+    built = sbxArgs(req);
+  } catch {
+    built = { error: 'Demande invalide.' };
+  }
   if (built.error) return Promise.resolve({ ok: false, error: built.error });
   return envPromise.then((env) => new Promise((resolve) => exec('sbx', built.args, { windowsHide: true, timeout: SBX_TIMEOUT, env, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
     const out = { stdout: String(stdout || ''), stderr: String(stderr || '') };

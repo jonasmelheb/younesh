@@ -212,3 +212,70 @@ test('sbxRun (main.js) lance sbx sans shell avec les arguments reconstruits', as
   const slow = await sbxRun({ action: 'inspect', projet: 'demo' }, (_f, _a, _o, cb) => cb(Object.assign(new Error('killed'), { killed: true }), '', ''), env);
   assert.match(slow.error, /30 s/);
 });
+
+// Les demandes arrivent par IPC : un champ qui n'est pas du texte doit donner { error }, jamais une exception.
+const NOT_TEXT = [['un tableau', ['a.example.com']], ['un objet', { a: 1 }], ['un nombre', 443], ['un booléen', true]];
+
+const refusedSafely = (req) => {
+  let r;
+  assert.doesNotThrow(() => (r = sbxArgs(req)), JSON.stringify(req));
+  assert.ok(r.error, `aurait dû être refusé : ${JSON.stringify(req)}`);
+  assert.equal(typeof r.error, 'string');
+  assert.equal(r.args, undefined);
+};
+
+test('sbxArgs : chemin qui n\'est pas du texte → erreur, pas d\'exception', () => {
+  assert.equal(lib.sbxCheckPath(['/v1']), 'Chemin invalide.');
+  for (const [, v] of NOT_TEXT) refusedSafely({ projet: 'demo', action: 'policy-add', decision: 'allow', resources: 'a.example.com', path: v });
+  // Vide : aucune option, comme avant.
+  assert.deepEqual(args({ action: 'policy-add', decision: 'allow', resources: 'a.example.com', path: null }), ['policy', 'allow', 'network', '--sandbox', 'demo', 'a.example.com']);
+});
+
+test('sbxArgs : adresses qui ne sont pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of NOT_TEXT) {
+    refusedSafely({ projet: 'demo', action: 'policy-add', decision: 'allow', resources: v });
+    refusedSafely({ projet: 'demo', action: 'policy-rm', resource: v });
+  }
+  refusedSafely({ projet: 'demo', action: 'policy-add', decision: 'allow' });
+});
+
+test('sbxArgs : port qui n\'est pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of [...NOT_TEXT, ['rien', undefined]]) {
+    refusedSafely({ projet: 'demo', action: 'port-publish', spec: v });
+    refusedSafely({ projet: 'demo', action: 'port-unpublish', spec: v });
+  }
+});
+
+test('sbxArgs : méthodes qui ne sont pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of NOT_TEXT) refusedSafely({ projet: 'demo', action: 'policy-add', decision: 'allow', resources: 'a.example.com', methods: v });
+});
+
+test('sbxArgs : protocole qui n\'est pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of NOT_TEXT) refusedSafely({ projet: 'demo', action: 'policy-add', decision: 'allow', resources: 'a.example.com', protocols: v });
+});
+
+test('sbxArgs : id de règle qui n\'est pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of NOT_TEXT) refusedSafely({ projet: 'demo', action: 'policy-rm', id: v });
+});
+
+test('sbxArgs : nom de sandbox, décision, action ou service qui ne sont pas du texte → erreur, pas d\'exception', () => {
+  for (const [, v] of NOT_TEXT) {
+    refusedSafely({ projet: v, action: 'stop' });
+    refusedSafely({ projet: 'demo', action: 'policy-add', decision: v, resources: 'a.example.com' });
+    refusedSafely({ projet: 'demo', action: v });
+    assert.ok(sbxSecretLine(v, 'demo').error);
+    assert.ok(sbxSecretLine('github', v).error);
+  }
+  assert.ok(sbxSecretLine(Object.create(null), 'demo').error);
+  refusedSafely([]);
+  refusedSafely('stop');
+});
+
+test('sbxRun (main.js) rend { error } pour une demande mal formée, sans lancer sbx', async () => {
+  const { sbxRun } = loadMain().pick('sbxRun');
+  let launched = false;
+  const exec = (_f, _a, _o, cb) => ((launched = true), cb(null, '', ''));
+  const res = await sbxRun({ action: 'policy-add', projet: 'demo', decision: 'allow', resources: 'a.example.com', path: ['/v1'] }, exec, Promise.resolve({}));
+  assert.deepEqual(plain(res), { ok: false, error: 'Chemin invalide.' });
+  assert.equal(launched, false);
+});

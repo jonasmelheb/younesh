@@ -17,6 +17,10 @@ const SBX_SECRET_SERVICES = ['anthropic', 'github', 'openai', 'google', 'mistral
 const SBX_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const SBX_RULE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const SBX_BAD_CHARS = /[\s"'`\\\u0000-\u001f\u007f]/;
+// Les demandes arrivent aussi de la fenêtre par IPC : un champ qui n'est pas du texte (tableau, objet, nombre…)
+// rend une erreur, jamais une exception. optional : vide (undefined, null) accepté.
+const sbxIsText = (v, optional) => typeof v === 'string' || (optional && v == null);
+const SBX_NOT_TEXT = (what) => `${what} : texte attendu.`;
 
 function sbxCheckName(projet) {
   return typeof projet === 'string' && SBX_NAME.test(projet) ? null : 'Nom de sandbox invalide.';
@@ -24,6 +28,7 @@ function sbxCheckName(projet) {
 
 // Une adresse : hôte, domaine (*.exemple.com, **.exemple.com), IP ou CIDR, avec un port facultatif. « ** » = tout.
 function sbxCheckResource(r) {
+  if (!sbxIsText(r)) return SBX_NOT_TEXT('Adresse');
   if (!r) return 'Adresse vide.';
   if (r === '*') return '« * » seul est refusé par sbx : mets « ** » pour tout autoriser, ou un domaine comme *.exemple.com.';
   if (SBX_BAD_CHARS.test(r)) return `« ${r} » : pas d'espace, de guillemet ni de caractère spécial dans une adresse.`;
@@ -34,7 +39,8 @@ function sbxCheckResource(r) {
 
 // « api.example.com, *.example.org » → ['api.example.com', '*.example.org'].
 function sbxCheckResources(text) {
-  const list = String(text ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!sbxIsText(text)) return { error: SBX_NOT_TEXT('Adresses') };
+  const list = text.split(',').map((x) => x.trim()).filter(Boolean);
   if (!list.length) return { error: 'Indique au moins une adresse, par exemple api.example.com.' };
   for (const r of list) {
     const problem = sbxCheckResource(r);
@@ -45,14 +51,16 @@ function sbxCheckResources(text) {
 
 // Méthodes HTTP, séparées par des virgules ou des espaces. Vide : aucune option.
 function sbxCheckMethods(text) {
-  const list = String(text ?? '').split(/[\s,]+/).filter(Boolean).map((m) => m.toUpperCase());
+  if (!sbxIsText(text, true)) return { error: SBX_NOT_TEXT('Méthodes') };
+  const list = (text || '').split(/[\s,]+/).filter(Boolean).map((m) => m.toUpperCase());
   const bad = list.find((m) => !SBX_METHODS.includes(m));
   if (bad) return { error: `Méthode « ${bad} » inconnue : ${SBX_METHODS.join(', ')}.` };
   return { list: [...new Set(list)] };
 }
 
 function sbxCheckProtocols(text) {
-  const list = String(text ?? '').split(/[\s,]+/).filter(Boolean).map((p) => p.toLowerCase());
+  if (!sbxIsText(text, true)) return { error: SBX_NOT_TEXT('Protocole') };
+  const list = (text || '').split(/[\s,]+/).filter(Boolean).map((p) => p.toLowerCase());
   const bad = list.find((p) => !SBX_PROTOCOLS.includes(p));
   if (bad) return { error: `Protocole « ${bad} » inconnu : tcp ou udp.` };
   return { list: [...new Set(list)] };
@@ -60,6 +68,7 @@ function sbxCheckProtocols(text) {
 
 // Chemin d'URL pour une règle HTTP : « /v1/** ». Vide : aucune option.
 function sbxCheckPath(p) {
+  if (!sbxIsText(p, true)) return 'Chemin invalide.';
   if (!p) return null;
   if (!p.startsWith('/')) return 'Le chemin doit commencer par « / », par exemple /v1/**.';
   if (SBX_BAD_CHARS.test(p)) return 'Pas d\'espace, de guillemet ni de caractère spécial dans le chemin.';
@@ -70,8 +79,9 @@ function sbxCheckPath(p) {
 const SBX_PORT_SPEC = /^(?:(?:(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):)?(\d{1,5}):)?(\d{1,5})(?:\/(tcp|udp))?$/;
 
 function sbxCheckPort(spec) {
-  const m = SBX_PORT_SPEC.exec(String(spec ?? '').trim());
   const help = 'Port attendu : 3000, 8080:3000 ou 127.0.0.1:8080:3000/tcp (port de ta machine, puis celui de la sandbox).';
+  if (!sbxIsText(spec)) return help;
+  const m = SBX_PORT_SPEC.exec(spec.trim());
   if (!m) return help;
   if (m[1] && !m[1].startsWith('[') && m[1].split('.').some((n) => Number(n) > 255)) return `Adresse IP « ${m[1]} » invalide.`;
   for (const port of [m[2], m[3]]) if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) return `Port « ${port} » invalide : entre 1 et 65535.`;
@@ -115,7 +125,7 @@ function sbxArgs(req) {
       // Par id, ou par adresse. La fenêtre retire par adresse avec la bonne portée : l'id de --json et le RULE_ID
       // de --wide ne sont peut-être pas le même, et --id n'est pas documenté.
       if (req.id) {
-        if (typeof req.id !== 'string' || !SBX_RULE_ID.test(req.id)) return { error: `Identifiant de règle « ${req.id} » invalide.` };
+        if (typeof req.id !== 'string' || !SBX_RULE_ID.test(req.id)) return { error: 'Identifiant de règle invalide.' };
         return { args: ['policy', 'rm', 'network', ...scope(!!req.global), '--id', req.id, '-f'] };
       }
       // Plusieurs adresses (une règle ajoutée avec « a.example.com,b.example.com ») : passées comme à l'ajout.
@@ -131,7 +141,7 @@ function sbxArgs(req) {
     case 'port-unpublish': {
       const problem = sbxCheckPort(req.spec);
       if (problem) return { error: problem };
-      return { args: ['port', action === 'port-publish' ? 'publish' : 'unpublish', projet, String(req.spec).trim()] };
+      return { args: ['port', action === 'port-publish' ? 'publish' : 'unpublish', projet, req.spec.trim()] };
     }
     case 'inspect':
       return { args: ['inspect', projet] };
@@ -145,7 +155,7 @@ function sbxArgs(req) {
 // Le secret se tape dans sbx lui-même : cette ligne est tapée dans un terminal de Younesh, qui ne voit jamais la valeur.
 // Les deux mots variables sont vérifiés (liste connue, nom de sandbox) : aucun guillemet n'est nécessaire, quel que soit le shell.
 function sbxSecretLine(service, projet) {
-  if (!SBX_SECRET_SERVICES.includes(service)) return { error: `Service « ${service} » inconnu.` };
+  if (!SBX_SECRET_SERVICES.includes(service)) return { error: typeof service === 'string' ? `Service « ${service} » inconnu.` : 'Service inconnu.' };
   const problem = sbxCheckName(projet);
   if (problem) return { error: problem };
   return { line: `sbx secret set ${service} --sandbox ${projet}` };
