@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('younesh', {
   sbxImage: (projet) => ipcRenderer.invoke('sbx:image', projet),
   sbxPrereqs: () => ipcRenderer.invoke('sbx:prereqs'),
   sbxAdmin: (id) => ipcRenderer.invoke('sbx:admin', id),
+  sbxRun: (req) => ipcRenderer.invoke('sbx:run', req),
   hasGit: (dir) => ipcRenderer.invoke('fs:hasGit', dir),
   repairGitRemote: (dir, remote, port, repo) => ipcRenderer.invoke('git:repairRemote', dir, remote, port, repo),
   pickFile: (defaultPath) => ipcRenderer.invoke('dialog:file', defaultPath),

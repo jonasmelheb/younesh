@@ -38,7 +38,7 @@ function loadRenderer(api = {}) {
   const box = sandbox({ document: {}, younesh: new Proxy({}, { get: (_t, k) => api[k] || pending }) });
   box.ctx.window = box.ctx;
   box.ctx.matchMedia = () => dark;
-  for (const file of ['renderer/themes.js', 'renderer/sbx.js', 'renderer/ssh.js', 'renderer/app.js']) box.load(file);
+  for (const file of ['renderer/themes.js', 'renderer/sbx-commands.js', 'renderer/sbx.js', 'renderer/ssh.js', 'renderer/app.js']) box.load(file);
   box.run("state = { folders: [], sessions: [], activeId: null, settings: {}, tunnels: [] }; info = { platform: 'win32', home: 'C:\\\\Users\\\\moi' }", 'reset');
   return { ...box, dark };
 }
