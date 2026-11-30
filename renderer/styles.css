@@ -465,12 +465,9 @@ textarea.code:focus { border-color: var(--accent); }
 /* Effet Mica (Windows 11) ou vibrance (macOS) : seule la barre latérale laisse voir le fond. */
 html.material, html.material body { background: transparent; }
 html.material #sidebar { background: color-mix(in srgb, var(--panel) 55%, transparent); }
-/* Deux discussions côte à côte */
-#terminals { --split: 50%; }
+/* Jusqu'à 4 discussions dans la même page : la place de chaque panneau est posée par layout() (left, top, width, height). */
 .pane-head { display: none; }
 #terminals.split .term { padding-top: 34px; }
-#terminals.split .term.pane-left { right: calc(100% - var(--split)); }
-#terminals.split .term.pane-right { left: var(--split); }
 #terminals.split .pane-head {
   position: absolute;
   top: 0; left: 0; right: 0;
@@ -489,19 +486,29 @@ html.material #sidebar { background: color-mix(in srgb, var(--panel) 55%, transp
 .pane-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-close { border: none; background: transparent; color: var(--muted); padding: 2px 6px; font-size: 12px; }
 .pane-close:hover { background: var(--hover-2); color: var(--text); }
-#split-divider { display: none; }
+#split-divider, #split-divider-h { display: none; }
 #terminals.split #split-divider {
   display: block;
   position: absolute;
   top: 0; bottom: 0;
-  left: var(--split);
   width: 6px;
   margin-left: -3px;
   cursor: col-resize;
   z-index: 7;
   background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
 }
-#terminals.split #split-divider:hover { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; }
+#terminals.split #split-divider-h:not([hidden]) {
+  display: block;
+  position: absolute;
+  right: 0;
+  height: 6px;
+  margin-top: -3px;
+  cursor: row-resize;
+  z-index: 7;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+#terminals.split #split-divider:hover, #terminals.split #split-divider.active { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; }
+#terminals.split #split-divider-h:hover, #terminals.split #split-divider-h.active { background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat; }
 .session.in-split { background: color-mix(in srgb, var(--active) 55%, transparent); }
 /* SSH et tunnels */
 .session.ssh .kind { color: #38bdf8; }
